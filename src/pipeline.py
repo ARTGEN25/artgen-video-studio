@@ -196,6 +196,7 @@ def run_pipeline(args: argparse.Namespace) -> Dict[str, Any]:
         "preview_workspace": preview_up.get("workspace"),
         "ckpt_workspace": ckpt_up.get("workspace"),
         "adapter": type(adapter).__name__,
+        "awaiting_approval": awaiting,
     }, sort_keys=True))
     return out
 
