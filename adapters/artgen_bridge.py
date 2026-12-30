@@ -410,7 +410,7 @@ class ArtgenBridgeAdapter(VideoAdapter):
         if qty < 1:
             return {"status": "error", "ok": False, "code": "INVALID_REQUEST",
                     "message": "amount must be >= 1"}
-        res = self._call("CREDIT_LEDGER_USE", {"site_name": site, "amount": qty})
+        res = self._call("CREDIT_LEDGER_USE", {"site_name": site, "amount": qty, "mode": "VIDEO_STUDIO"})
         allowed = bool(res.get("allowed")) if "allowed" in res else (
             str(res.get("status") or "").lower() == "success")
         if str(res.get("status") or "").lower() == "error":
