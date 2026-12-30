@@ -1,0 +1,10 @@
+__pycache__/
+*.pyc
+.pytest_cache/
+cpp_engine/bin/
+cpp_engine/obj/
+out/
+public/
+*.mp4
+*.mp3
+*.wav
