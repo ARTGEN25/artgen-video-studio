@@ -34,12 +34,15 @@ jobs:
           ffmpeg -version | head -n 1
           ffprobe -version | head -n 1
 
-      - name: Compile cpp_engine probe
+      - name: Compile cpp_engine (V0 probe + V1 scene engine)
         run: |
           set -euo pipefail
           make -C cpp_engine clean
           make -C cpp_engine
           test -x cpp_engine/bin/video_probe
+          test -x cpp_engine/bin/scene_render
+          test -x cpp_engine/bin/engine_selftest
+          cpp_engine/bin/engine_selftest
 
       - name: Python compile check
         run: |
@@ -50,3 +53,8 @@ jobs:
         run: |
           set -euo pipefail
           python3 tests/test_v0_foundation.py
+
+      - name: Run V1 C++ engine tests
+        run: |
+          set -euo pipefail
+          python3 tests/test_v1_cpp_engine.py
