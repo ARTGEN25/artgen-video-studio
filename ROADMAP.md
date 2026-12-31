@@ -1,11 +1,45 @@
 # Video Studio Roadmap
 
-## Current state — Phase V2 COMPLETE (style packs + reusable library)
+## Current state — Phase V3 COMPLETE (viral script + tight audio + captions mux)
 
 - Independent private repo `ARTGEN25/artgen-video-studio` with CI
   (`.github/workflows/ci.yml`) and the 7-input runner workflow
   (`.github/workflows/video-studio.yml`: `task_id`, `topic`, `format`,
   `raw_folder`, `stage`, `resume_ckpt`, `auto_approve`).
+- **Phase V3 COMPLETE** — Script Director, tight voice/word sync, code SFX,
+  center-safe captions and full audio+caption mux:
+  - `src/script_director.py`: deterministic viral Shorts structure
+    (`historia.md` <=90 words: absurd hook with place+year in 0–2.5s,
+    escalating "But" problem, surprise twist payoff), editable micro-beat
+    table `cenas.md` (`1.2s–3.0s`: beat_id | time_start | time_end |
+    spoken_text | character | brow | mouth | gaze | prop | camera_curve |
+    sfx_cue), strict `validate_against_library` against
+    `library/<style>/manifest.json`, optional opencode/gemini LLM hook, and
+    zero-LLM `--parse-cenas` round-trip back into `scenes.json`.
+  - `src/audio_aligner.py`: Path A edge-tts `--rate +14%`; Path B
+    `--voice-file` upload; dead-pause trimming (>0.12s) via pure-Python WAV
+    or ffmpeg; emits `voice.wav` + `words.json` (`{word,start,end}`) with
+    faster-whisper/whisper when installed else deterministic energy/
+    speech-region forced aligner; `snap_scenes_to_words` snaps scene
+    boundaries, expression bounce keyframes and `sfx_cue` timestamps to
+    exact word timestamps and locks total duration to audio duration.
+  - `src/sfx_synth.py`: pure stdlib (`math`/`wave`/`struct`) synthesis of
+    `soft_whoosh`, `subtle_pop`, `tick_pulse`, `reveal_chime` + warm
+    `ambient_bed`; mixes foreground voice + synced cues + ducked bed
+    (numerically verified <= -22 dB below voice RMS) into
+    `final_audio.wav`/`.m4a` with stems + `mix_report.json`.
+  - `src/captions.py`: `.ass` from `words.json`, strict <=4 words per
+    caption group respecting punctuation/beat splits, word-level `\kf`
+    karaoke with style.json accent color highlight, center-safe
+    Alignment=2 / MarginV>=500 / MarginL/R>=120 on 1080x1920.
+  - `src/render_pipeline.py`: `--audio` + `--captions` mux/burn-in (`ass=`
+    filter, AAC 160k, `apad`+`-shortest`) with ffprobe `video=1` + `audio=1`
+    verification reported in `streams`.
+  - `tests/test_v3_audio_script_sfx.py`: script/parse-cenas validation,
+    synthetic WAV trim + words + word-exact snap, all 4 cues + bed ducking
+    RMS proof, <=4-word/MarginV ASS checks, and a full 3-scene
+    1080x1920@24fps narrated + SFX + captioned MP4 ffprobe check; CI runs
+    V0 + V1 + V2 + V3.
 - **Phase V2 COMPLETE** — Style Extractor + reusable Character & Prop Library:
   - `src/style_extractor.py` deterministically analyses reference MP4s or
     frame images (ffmpeg sampling at 2 fps, shot-cut delta analysis, camera
@@ -83,14 +117,6 @@
   (`artgen-video-studio`).
 
 ## Next milestones
-
-### V3 — `script_director` + `audio_aligner` + `sfx_synth`
-- `script_director`: topic + style pack -> hook/body/CTA script and scene
-  storyboard.
-- `audio_aligner`: align `words.json` to scene cuts and beat markers, emit
-  caption timing.
-- `sfx_synth`: procedural beds/whooshes and per-transition SFX mixed under
-  narration (`video_audio.py` ducking path).
 
 ### V4 — `visual_critic` contact sheets + async preview/final
 - `visual_critic`: build contact sheets from rendered frames, score

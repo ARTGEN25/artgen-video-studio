@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
-"""Per-scene parallel render orchestrator for the Phase V1 C++ engine.
+"""Per-scene parallel render orchestrator for the C++ engine (V1-V3).
 
 Compiles cpp_engine/bin/scene_render when needed, renders each scene segment
 in parallel (bounded by os.cpu_count()) into final/draft work folders, then
-concatenates the segments with ffmpeg into final/draft MP4s.
+concatenates the segments with ffmpeg into final/draft MP4s. Phase V3 adds
+optional --audio (AAC mux) and --captions (.ass burn-in) with ffprobe stream
+verification (video=1 + audio=1 when audio is supplied).
 
 Supports --scene-id for a single-scene re-render while keeping all other scene
 segments untouched.
@@ -191,6 +193,101 @@ def concat_segments(segments: list[Path], out_path: Path, fps: int,
         )
 
 
+def _probe_stream_counts(path: Path) -> dict:
+    if shutil.which("ffprobe") is None:
+        raise RuntimeError("ffprobe not found on PATH")
+    res = subprocess.run([
+        "ffprobe", "-v", "error", "-print_format", "json",
+        "-show_format", "-show_streams", str(path),
+    ], capture_output=True, text=True)
+    if res.returncode != 0:
+        raise RuntimeError(f"ffprobe failed for {path}: {res.stderr.strip()}")
+    info = json.loads(res.stdout)
+    video = [s for s in info.get("streams", []) if s.get("codec_type") == "video"]
+    audio = [s for s in info.get("streams", []) if s.get("codec_type") == "audio"]
+    return {
+        "video": len(video),
+        "audio": len(audio),
+        "duration": float((info.get("format") or {}).get("duration") or 0),
+        "video_codec": video[0].get("codec_name") if video else None,
+        "audio_codec": audio[0].get("codec_name") if audio else None,
+    }
+
+
+def assemble_with_media(
+    segments: list[Path],
+    out_path: Path,
+    fps: int,
+    work_dir: Path,
+    audio: Path | None = None,
+    captions: Path | None = None,
+) -> None:
+    """Concat segments, then burn ASS captions and/or mux AAC audio."""
+    if audio is not None and (not audio.is_file() or audio.stat().st_size <= 0):
+        raise RuntimeError(f"audio file missing or empty: {audio}")
+    if captions is not None and (not captions.is_file() or captions.stat().st_size <= 0):
+        raise RuntimeError(f"captions file missing or empty: {captions}")
+    base_path = out_path
+    temp_base = None
+    if audio is not None or captions is not None:
+        temp_base = work_dir / f"{out_path.stem}.base.mp4"
+        concat_segments(segments, temp_base, fps, work_dir)
+        base_path = temp_base
+
+    if audio is None and captions is None:
+        return
+
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    base_abs = base_path.resolve()
+    out_abs = out_path.resolve()
+    cmd = ["ffmpeg", "-hide_banner", "-loglevel", "error", "-y", "-i", str(base_abs)]
+    if audio is not None:
+        cmd += ["-i", str(audio.resolve())]
+    vf = None
+    if captions is not None:
+        # Copy the ASS next to the work dir and run from there so the filter
+        # path contains no special characters needing escaping.
+        work_dir.mkdir(parents=True, exist_ok=True)
+        burn_ass = work_dir / "captions_burn.ass"
+        shutil.copyfile(captions, burn_ass)
+        vf = "ass=captions_burn.ass"
+        cmd += ["-vf", vf]
+    cmd += ["-map", "0:v:0"]
+    if audio is not None:
+        cmd += ["-map", "1:a:0", "-af", "apad"]
+    if captions is not None:
+        cmd += [
+            "-c:v", "libx264", "-preset", "veryfast", "-crf", "20",
+            "-pix_fmt", "yuv420p", "-r", str(fps),
+        ]
+    else:
+        cmd += ["-c:v", "copy"]
+    if audio is not None:
+        cmd += ["-c:a", "aac", "-b:a", "160k", "-ar", "48000", "-shortest"]
+    else:
+        cmd += ["-an"]
+    cmd += ["-movflags", "+faststart", str(out_abs)]
+
+    run_cwd = str(work_dir.resolve())
+    res = subprocess.run(cmd, capture_output=True, text=True, cwd=run_cwd)
+    if res.returncode != 0 or not out_abs.is_file() or out_abs.stat().st_size <= 0:
+        raise RuntimeError(
+            "ffmpeg media mux failed: " + (res.stderr or res.stdout or "").strip()[:400]
+        )
+    if audio is not None:
+        counts = _probe_stream_counts(out_abs)
+        if counts["video"] != 1 or counts["audio"] != 1:
+            raise RuntimeError(
+                f"muxed output missing streams (video={counts['video']}, "
+                f"audio={counts['audio']}): {out_abs}"
+            )
+    if temp_base is not None and temp_base.exists():
+        try:
+            temp_base.unlink()
+        except OSError:
+            pass
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         description="Parallel per-scene renderer for ARTGEN Video Studio V1."
@@ -217,6 +314,10 @@ def build_parser() -> argparse.ArgumentParser:
                         help="Optional V2 style.json passed to scene_render")
     parser.add_argument("--library", default=None,
                         help="Optional V2 library directory passed to scene_render")
+    parser.add_argument("--audio", default=None,
+                        help="Optional V3 audio track (WAV/M4A) muxed as AAC")
+    parser.add_argument("--captions", default=None,
+                        help="Optional V3 .ass subtitle track burned into video")
     return parser
 
 
@@ -303,16 +404,25 @@ def run(args: argparse.Namespace) -> dict:
         {r["scene_id"] for r in results}, key=lambda sid: order[sid]
     )
 
+    audio_path = Path(args.audio) if getattr(args, "audio", None) else None
+    captions_path = Path(args.captions) if getattr(args, "captions", None) else None
     final_path = None
     draft_path = None
+    stream_reports: dict = {}
     for quality, _w, _h in qualities:
-        segments = [work_dir / quality / f"scene_{sid}.mp4" for sid in all_ids]
+        seg_dir = work_dir / quality
+        segments = [seg_dir / f"scene_{sid}.mp4" for sid in all_ids]
         if quality == "final":
             final_path = Path(final_out)
-            concat_segments(segments, final_path, args.fps, work_dir / quality)
+            assemble_with_media(segments, final_path, args.fps, seg_dir,
+                                audio_path, captions_path)
         else:
             draft_path = Path(draft_out)
-            concat_segments(segments, draft_path, args.fps, work_dir / quality)
+            assemble_with_media(segments, draft_path, args.fps, seg_dir,
+                                audio_path, captions_path)
+        if audio_path is not None:
+            target = final_path if quality == "final" else draft_path
+            stream_reports[quality] = _probe_stream_counts(target)
 
     expected_duration = sum(
         max(1, round(s["duration"] * args.fps)) / args.fps for s in scenes
@@ -335,6 +445,9 @@ def run(args: argparse.Namespace) -> dict:
         "final": str(final_path) if final_path is not None else None,
         "draft": str(draft_path) if draft_path is not None else None,
         "work_dir": str(work_dir),
+        "audio": str(audio_path) if audio_path is not None else None,
+        "captions": str(captions_path) if captions_path is not None else None,
+        "streams": stream_reports,
     }
     return summary
 
