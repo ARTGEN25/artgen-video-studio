@@ -1,0 +1,337 @@
+{
+  "schema_version": 1,
+  "channel_id": "toon-explainer",
+  "name": "Toon Explainer",
+  "style_id": "toon-explainer",
+  "style": {
+    "style_id": "toon-explainer",
+    "name": "Toon Explainer",
+    "schema_version": 2,
+    "source": "preset:toon-explainer",
+    "palette": {
+      "bg_top": "#7EC8E3",
+      "bg_bottom": "#F7D9A8",
+      "midground": "#5DA9A6",
+      "ground": "#3F6B57",
+      "primary": "#F26B4E",
+      "secondary": "#2E4057",
+      "accent": "#FFD166",
+      "skin": "#F2B48C",
+      "outline": "#1B1B24",
+      "shadow": "#24313F"
+    },
+    "stroke": {
+      "outer_stroke_px": 6.0,
+      "inner_stroke_px": 2.0,
+      "ratio": 3.0
+    },
+    "shading": {
+      "light_angle_deg": 49.0,
+      "toon_tones": 3,
+      "floor_shadow": true
+    },
+    "camera": {
+      "pan_pct_sec": 1.2,
+      "zoom_pct_sec": 3.5
+    },
+    "cuts": {
+      "hook_cut_sec": 1.2,
+      "median_cut_sec": 2.4,
+      "cuts_detected": 0,
+      "median_cut_len_sec": 2.4
+    },
+    "typography": {
+      "font_family": "DejaVu Sans",
+      "caption_case": "uppercase",
+      "max_chars_per_line": 28,
+      "caption_stroke_px": 4,
+      "caption_plate": true
+    },
+    "pacing": {
+      "target_scene_sec": 4.0,
+      "hook_sec": 1.2,
+      "words_per_sec": 2.6,
+      "bounce_pop_sec": 0.35
+    },
+    "version": 2
+  },
+  "library": {
+    "style_id": "toon-explainer",
+    "characters": [
+      "guard",
+      "inventor",
+      "narrator_host"
+    ],
+    "props": [
+      "briefcase",
+      "chart_card",
+      "coin",
+      "magnifying_glass"
+    ],
+    "brows": [
+      "neutral",
+      "happy",
+      "angry",
+      "raised",
+      "sad",
+      "suspicious",
+      "worried"
+    ],
+    "mouths": [
+      "neutral",
+      "smile",
+      "open_shock",
+      "frown",
+      "smirk",
+      "villain_grin",
+      "talk_a",
+      "talk_o"
+    ],
+    "gazes": [
+      "center",
+      "left",
+      "right",
+      "up"
+    ],
+    "brow_count": 7,
+    "mouth_count": 8,
+    "combinable_emotions": 56,
+    "manifest": {
+      "schema_version": 2,
+      "style_id": "toon-explainer",
+      "generated_by": "library_builder.py",
+      "palette": {
+        "bg_top": "#7EC8E3",
+        "bg_bottom": "#F7D9A8",
+        "midground": "#5DA9A6",
+        "ground": "#3F6B57",
+        "primary": "#F26B4E",
+        "secondary": "#2E4057",
+        "accent": "#FFD166",
+        "skin": "#F2B48C",
+        "outline": "#1B1B24",
+        "shadow": "#24313F"
+      },
+      "palette_keys": [
+        "bg_top",
+        "bg_bottom",
+        "midground",
+        "ground",
+        "primary",
+        "secondary",
+        "accent",
+        "skin",
+        "outline",
+        "shadow"
+      ],
+      "character_ids": [
+        "guard",
+        "inventor",
+        "narrator_host"
+      ],
+      "prop_ids": [
+        "briefcase",
+        "chart_card",
+        "coin",
+        "magnifying_glass"
+      ],
+      "props": [
+        {
+          "id": "briefcase",
+          "name": "Briefcase",
+          "file": "props/briefcase.json",
+          "tags": [
+            "business",
+            "handheld",
+            "object"
+          ]
+        },
+        {
+          "id": "chart_card",
+          "name": "Chart Card",
+          "file": "props/chart_card.json",
+          "tags": [
+            "data",
+            "chart",
+            "explainer",
+            "ui"
+          ]
+        },
+        {
+          "id": "coin",
+          "name": "Coin",
+          "file": "props/coin.json",
+          "tags": [
+            "money",
+            "reward",
+            "icon"
+          ]
+        },
+        {
+          "id": "magnifying_glass",
+          "name": "Magnifying Glass",
+          "file": "props/magnifying_glass.json",
+          "tags": [
+            "detective",
+            "search",
+            "tool"
+          ]
+        }
+      ],
+      "characters": [
+        {
+          "id": "guard",
+          "name": "Guard",
+          "file": "characters/guard.json",
+          "sheet": "sheets/guard_sheet.png",
+          "default_props": [
+            "briefcase"
+          ],
+          "tags": [
+            "guard",
+            "security",
+            "support",
+            "antagonist"
+          ]
+        },
+        {
+          "id": "inventor",
+          "name": "Inventor",
+          "file": "characters/inventor.json",
+          "sheet": "sheets/inventor_sheet.png",
+          "default_props": [
+            "magnifying_glass"
+          ],
+          "tags": [
+            "scientist",
+            "inventor",
+            "explainer",
+            "lead"
+          ]
+        },
+        {
+          "id": "narrator_host",
+          "name": "Narrator Host",
+          "file": "characters/narrator_host.json",
+          "sheet": "sheets/narrator_host_sheet.png",
+          "default_props": [
+            "microphone"
+          ],
+          "tags": [
+            "host",
+            "narrator",
+            "presenter"
+          ]
+        }
+      ],
+      "combos": {
+        "brow_controls": [
+          "neutral",
+          "happy",
+          "angry",
+          "raised",
+          "sad",
+          "suspicious",
+          "worried"
+        ],
+        "mouth_controls": [
+          "neutral",
+          "smile",
+          "open_shock",
+          "frown",
+          "smirk",
+          "villain_grin",
+          "talk_a",
+          "talk_o"
+        ],
+        "gaze_controls": [
+          "center",
+          "left",
+          "right",
+          "up"
+        ],
+        "brow_count": 7,
+        "mouth_count": 8,
+        "combinable_emotions": 56,
+        "villain_combo": {
+          "brow": "angry",
+          "mouth": "smile"
+        }
+      },
+      "sheets": {
+        "guard": "sheets/guard_sheet.png",
+        "inventor": "sheets/inventor_sheet.png",
+        "narrator_host": "sheets/narrator_host_sheet.png"
+      },
+      "version": 2
+    }
+  },
+  "curves": {
+    "slow_push": {
+      "zoom": 1.06,
+      "pan_x": 0.0,
+      "pan_y": 0.0
+    },
+    "pan_left": {
+      "zoom": 1.03,
+      "pan_x": -0.025,
+      "pan_y": 0.0
+    },
+    "pan_right": {
+      "zoom": 1.03,
+      "pan_x": 0.025,
+      "pan_y": 0.0
+    },
+    "zoom_in": {
+      "zoom": 1.1,
+      "pan_x": 0.0,
+      "pan_y": 0.0
+    },
+    "zoom_out": {
+      "zoom": 1.0,
+      "pan_x": 0.0,
+      "pan_y": 0.0
+    },
+    "drift_up": {
+      "zoom": 1.04,
+      "pan_x": 0.0,
+      "pan_y": -0.02
+    },
+    "hold": {
+      "zoom": 1.0,
+      "pan_x": 0.0,
+      "pan_y": 0.0
+    }
+  },
+  "voice": {
+    "engine": "edge-tts",
+    "voice": "en-US-AndrewNeural",
+    "rate": "+14%",
+    "max_pause_ms": 120,
+    "fallback": "synthetic"
+  },
+  "caption": {
+    "max_words": 4,
+    "margin_v": 520,
+    "margin_l": 140,
+    "margin_r": 140,
+    "alignment": 2,
+    "play_res_x": 1080,
+    "play_res_y": 1920,
+    "case": "uppercase"
+  },
+  "script_rules": {
+    "max_words": 90,
+    "structure": "Hook->Tension->Twist",
+    "hook_max_sec": 2.5,
+    "min_beat_sec": 1.2,
+    "max_beat_sec": 3.0,
+    "llm_prompt_budget_chars": 4200
+  },
+  "critic_learnings": [
+    "Keep the lead character inside the center-safe zone with clear floor shadow.",
+    "Never ship flat/blank frames: every scene needs motion and palette lock.",
+    "Re-use inventor/guard/narrator_host + props from the library; no new assets."
+  ],
+  "prompt_budget_bytes": 10240
+}

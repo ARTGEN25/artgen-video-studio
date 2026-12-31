@@ -1,11 +1,51 @@
 # Video Studio Roadmap
 
-## Current state — Phase V4 COMPLETE (contact-sheet critic + async pipeline)
+## Current state — Phase V5 COMPLETE (Channel Skill Packs; V0 → V5 100% COMPLETE)
 
 - Independent private repo `ARTGEN25/artgen-video-studio` with CI
   (`.github/workflows/ci.yml`) and the 7-input runner workflow
   (`.github/workflows/video-studio.yml`: `task_id`, `topic`, `format`,
   `raw_folder`, `stage`, `resume_ckpt`, `auto_approve`).
+- **Phase V5 COMPLETE** — reusable Channel Skill Packs + compact Gemini/
+  opencode LLM & Vision integration (`V0 → V5 100% COMPLETE`):
+  - `src/skill_pack.py` + `skills/toon-explainer/{skill.json,SKILL.md}`:
+    one reusable pack per channel bundling `style_id` + `style.json` (locked
+    10-key palette/stroke/shading/camera), library manifest summary (exact
+    allowed characters `guard`, `inventor`, `narrator_host`; props
+    `briefcase`, `magnifying_glass`, `coin`, `chart_card`; 7 brows × 8
+    mouths = 56 faces + gazes), camera `curves`, `voice` (`edge-tts`
+    `rate=+14%`), `caption` (`<=4 words`, `MarginV=520`), `script_rules`
+    (`<=90 words`, `Hook->Tension->Twist`), and `critic_learnings`
+    loaded/updated from the `learnings/video.md` pattern; strict
+    `SKILL.md <= 10 KB` prompt budget (built pack 1,565 bytes); optional
+    critic learning updates; `save_channel_skill`/`load_channel_skill`
+    round-trip `<channel>_skill.tar.gz` through the `video_styles` workspace
+    (`02_STYLES`).
+  - `src/pipeline.py`: `--channel <id>` (default `toon-explainer`), optional
+    `[CHANNEL:<slug>]` topic tag and `channel:<slug>` `raw_folder` tag parsed
+    out before speech/telemetry; loads the Channel Skill Pack at the start of
+    `edit_only`/`all` (bundled `skills/<channel_id>` or adapter restore, with
+    `discovery_steps=0`), skips style extraction entirely, passes compact
+    `SKILL.md` to script + critic, auto-enables Gemini/opencode script + Vision
+    critic when `GEMINI_API_KEY` is set (respects `--no-vision`/quota, falls
+    back to deterministic/Layer A), and records `channel_id` + `skill_pack` in
+    telemetry and `TASK_RESULT`; the 7 workflow inputs stay unchanged.
+  - `src/script_director.py`: `--skill-md` injects the compact skill digest
+    into a token-capped prompt (`SKILL_PROMPT_CHAR_BUDGET=4200`,
+    `LLM_PROMPT_CHAR_BUDGET=7000`), supports real Gemini REST / opencode CLI
+    story + `cenas.md` generation with validated library beats and graceful
+    deterministic fallback.
+  - `src/visual_critic.py`: `--skill-md` adds a compact skill digest to the
+    Animation Director prompt (`VISION_PROMPT_CHAR_BUDGET=7500`) alongside
+    `contact_sheet.png` + `estilo.md`, max 2 repair rounds, Layer A fallback
+    whenever Vision is unavailable.
+  - `tests/test_v5_channel_skills.py`: skill pack build/validate + `SKILL.md`
+    budget + adapter tar round-trip + learnings/prompt checks, `[CHANNEL:]`
+    tag parsing, and two-topic E2E (`1959 Cacareco rhino election`,
+    `1932 Australia Emu War`) via `pipeline.py --stage all --adapter local`
+    producing two 1080x1920 H.264/AAC MP4s with identical locked palette,
+    reusable `inventor`/`guard` library and `discovery_steps=0`; wired into
+    CI alongside V0–V4.
 - **Phase V4 COMPLETE** — Contact-Sheet Multi-Agent Visual Critic + full
   async `edit_only -> WAITING_APPROVAL -> build_only` pipeline:
   - `src/visual_critic.py`: builds one compact labeled `contact_sheet.png`
@@ -153,11 +193,10 @@
   dispatch/approval/verification routing to `GH_VIDEO_REPO`
   (`artgen-video-studio`).
 
-## Next milestones
+## Phase status
 
-### V5 — Channel Skill Packs
-- Ship channel-specific skill packs under `skills/` (tone, cadence, visual
-  grammar, CTA patterns, compliance checklists) selectable per task.
-- Skills become versioned assets in `02_STYLES`/`03_LIBRARY` and are surfaced
-  to the Brain via the `video-studio` workflow inputs without breaking the
-  7-input gateway contract.
+**V0 → V5 100% COMPLETE.** All phases are implemented, committed on `main`
+and covered by `.github/workflows/ci.yml` (`test_v0_foundation.py` through
+`test_v5_channel_skills.py`). The 7-input `workflow_dispatch` gateway contract
+remains unchanged; channel selection rides inside the existing `topic`
+(`[CHANNEL:<slug>] ...`) or `raw_folder` (`channel:<slug>`) inputs.

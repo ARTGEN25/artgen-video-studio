@@ -29,6 +29,7 @@ import shlex
 import shutil
 import subprocess
 import sys
+import urllib.request
 from pathlib import Path
 from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple
 
@@ -40,6 +41,9 @@ if str(HERE) not in sys.path:
 SCHEMA_VERSION = 3
 DEFAULT_STYLE_ID = "toon-explainer"
 DEFAULT_MAX_WORDS = 90
+SKILL_PROMPT_CHAR_BUDGET = 4200
+LLM_PROMPT_CHAR_BUDGET = 7000
+SCRIPT_MODEL_DEFAULT = "gemini-2.5-flash"
 
 CENAS_COLUMNS: Tuple[str, ...] = (
     "beat_id",
@@ -320,33 +324,157 @@ def generate_script(topic: str, max_words: int = DEFAULT_MAX_WORDS,
     }
 
 
+def build_llm_prompt(topic: str, max_words: int, skill_md: str = "",
+                     manifest: Optional[Dict[str, Any]] = None) -> str:
+    """Build a compact token-cheap script prompt with the channel SKILL.md."""
+    skill_excerpt = " ".join(str(skill_md or "").split())
+    if len(skill_excerpt) > SKILL_PROMPT_CHAR_BUDGET:
+        skill_excerpt = skill_excerpt[:SKILL_PROMPT_CHAR_BUDGET - 3].rstrip() + "..."
+    vocab_bits = ""
+    if isinstance(manifest, dict):
+        vocab = library_vocab(manifest)
+        vocab_bits = (
+            "Allowed characters: %s; props: %s; brows: %s; mouths: %s; gazes: %s. "
+            % (", ".join(vocab["characters"]), ", ".join(vocab["props"]),
+               ", ".join(vocab["brows"]), ", ".join(vocab["mouths"]),
+               ", ".join(vocab["gazes"])))
+    prompt = (
+        "You are a viral Shorts script director. Use this compact channel skill pack:\n"
+        "--- SKILL.md ---\n%s\n--- end SKILL.md ---\n%s"
+        "Write a story about: %s.\n"
+        "Story rules: <= %d words, absurd hook with place+year in the first 2.5s, "
+        "escalating But tension, surprise twist. %s"
+        "Return strict JSON only: {\"sentences\": [hook, tension, twist], "
+        "\"beats\": [{\"spoken_text\": str, \"character\": str, \"brow\": str, "
+        "\"mouth\": str, \"gaze\": str, \"prop\": str, \"camera_curve\": str, "
+        "\"sfx_cue\": str}]}. Keep beats <= 8 words." % (
+            skill_excerpt, vocab_bits, topic, max_words,
+            "Prefer literal story facts from the topic. " if "hook" in (skill_excerpt.lower() + "tension") else "")
+    )
+    if len(prompt) > LLM_PROMPT_CHAR_BUDGET:
+        prompt = prompt[:LLM_PROMPT_CHAR_BUDGET]
+    return prompt
+
+
+def _clean_llm_beats(raw_beats: Any, manifest: Dict[str, Any],
+                     max_words: int) -> Optional[List[Dict[str, Any]]]:
+    if not isinstance(raw_beats, list) or not raw_beats:
+        return None
+    vocab = library_vocab(manifest)
+    chars, props = vocab["characters"], vocab["props"]
+    brows, mouths, gazes = vocab["brows"], vocab["mouths"], vocab["gazes"]
+    lead = "inventor" if "inventor" in chars else chars[0]
+    beats: List[Dict[str, Any]] = []
+    cursor = 0.0
+    total_words = 0
+    for idx, item in enumerate(raw_beats[:8]):
+        if not isinstance(item, dict):
+            return None
+        text = " ".join(str(item.get("spoken_text") or "").split())
+        if not text:
+            return None
+        n_words = _count_words(text)
+        total_words += n_words
+        if total_words > max_words:
+            return None
+        duration = round(max(1.2, min(3.0, n_words / 2.85)), 2)
+        start = round(cursor, 2)
+        end = round(cursor + duration, 2)
+        cursor = end
+        ch = str(item.get("character") or lead)
+        if ch not in chars:
+            ch = lead
+        brow = str(item.get("brow") or "neutral")
+        if brow not in brows:
+            brow = "neutral"
+        mouth = str(item.get("mouth") or "neutral")
+        if mouth not in mouths:
+            mouth = "neutral"
+        gaze = str(item.get("gaze") or "center")
+        if gaze not in gazes:
+            gaze = "center"
+        prop = str(item.get("prop") or "none")
+        if prop not in props and prop != "none":
+            prop = "none"
+        curve = str(item.get("camera_curve") or "hold")
+        if curve not in CAMERA_CURVES:
+            curve = "hold"
+        cue = str(item.get("sfx_cue") or "none")
+        if cue not in SFX_CUES:
+            cue = "none"
+        beats.append({
+            "beat_id": f"b{idx + 1:02d}",
+            "time_start": start, "time_end": end, "spoken_text": text,
+            "character": ch, "brow": brow, "mouth": mouth, "gaze": gaze,
+            "prop": prop, "camera_curve": curve, "sfx_cue": cue,
+        })
+    try:
+        validate_against_library(beats, manifest)
+    except ScriptDirectorError:
+        return None
+    return beats
+
+
+def _gemini_script_raw(prompt: str) -> Optional[str]:
+    key = os.environ.get("GEMINI_API_KEY", "").strip()
+    if not key:
+        return None
+    model = os.environ.get("ARTGEN_V5_SCRIPT_MODEL", SCRIPT_MODEL_DEFAULT).strip()
+    body = {
+        "contents": [{"parts": [{"text": prompt}]}],
+        "generationConfig": {"temperature": 0.35, "responseMimeType": "application/json"},
+    }
+    url = ("https://generativelanguage.googleapis.com/v1beta/models/"
+           "%s:generateContent?key=%s" % (model, key))
+    req = urllib.request.Request(
+        url, data=json.dumps(body).encode("utf-8"),
+        headers={"Content-Type": "application/json"}, method="POST")
+    try:
+        with urllib.request.urlopen(req, timeout=45) as resp:
+            payload = json.loads(resp.read().decode("utf-8"))
+    except Exception:  # noqa: BLE001 - rate limit/offline -> graceful fallback
+        return None
+    texts: List[str] = []
+    for cand in payload.get("candidates", []) or []:
+        for part in ((cand.get("content") or {}).get("parts") or []):
+            if "text" in part:
+                texts.append(str(part["text"]))
+    return "\n".join(texts).strip() or None
+
+
 def _maybe_llm_script(topic: str, max_words: int,
-                      enabled: bool) -> Optional[Dict[str, Any]]:
-    """Optional opencode/gemini CLI hook. Returns None on any failure."""
+                      enabled: bool, skill_md: str = "",
+                      manifest: Optional[Dict[str, Any]] = None) -> Optional[Dict[str, Any]]:
+    """Optional Gemini/opencode/gemini CLI hook. Returns None on any failure."""
     global LLM_CALLS
     if not enabled:
         return None
+    prompt = build_llm_prompt(topic, max_words, skill_md=skill_md, manifest=manifest)
     custom = os.environ.get("ARTGEN_V3_LLM_CMD", "").strip()
+    source = "llm"
     if custom:
         cmd = shlex.split(custom)
+        use_gemini = False
+    elif os.environ.get("GEMINI_API_KEY", "").strip():
+        cmd = []
+        use_gemini = True
+        source = "gemini"
     else:
         tool = shutil.which("opencode") or shutil.which("gemini")
         if not tool:
             return None
         cmd = [tool, "run"] if Path(tool).name == "opencode" else [tool, "-p"]
-    prompt = (
-        "Write a viral Shorts script about: %s. Return strict JSON with keys "
-        "sentences (array of 3 sentences: absurd hook with place and year in "
-        "first 2.5s, escalating problem starting with But, surprising twist). "
-        "Keep total words <= %d." % (topic, max_words)
-    )
+        use_gemini = False
     LLM_CALLS += 1
     try:
-        res = subprocess.run(cmd + [prompt], capture_output=True, text=True,
-                             timeout=60)
-        if res.returncode != 0:
+        if use_gemini:
+            text = _gemini_script_raw(prompt)
+        else:
+            res = subprocess.run(cmd + [prompt], capture_output=True, text=True,
+                                 timeout=60)
+            text = res.stdout.strip() if res.returncode == 0 else None
+        if not text:
             return None
-        text = res.stdout.strip()
         match = re.search(r"\{.*\}", text, re.S)
         if not match:
             return None
@@ -366,8 +494,12 @@ def _maybe_llm_script(topic: str, max_words: int,
             "problem": sentences[1] if len(sentences) > 1 else "",
             "twist": sentences[-1],
             "word_count": _count_words(narration),
-            "source": "llm",
+            "source": source,
         })
+        if isinstance(manifest, dict) and data.get("beats") is not None:
+            beats = _clean_llm_beats(data.get("beats"), manifest, max_words)
+            if beats:
+                info["beats"] = beats
         return info
     except Exception:  # noqa: BLE001 - optional hook must never break CI
         return None
@@ -435,7 +567,7 @@ def build_beats(script: Dict[str, Any], manifest: Dict[str, Any]) -> List[Dict[s
             prop = props[idx % len(props)]
             curve, cue = "drift_up", "reveal_chime"
         else:
-            character = lead if idx % 3 == 0 else chars[idx % len(chars)]
+            character = lead if idx % 3 == 0 else chars[(idx + 1) % len(chars)]
             brow = brows[(idx * 2) % len(brows)]
             mouth = mouths[(idx * 3 + 1) % len(mouths)]
             gaze = gazes[idx % len(gazes)]
@@ -675,6 +807,9 @@ def main(argv: Optional[list] = None) -> int:
     parser.add_argument("--library", default=None)
     parser.add_argument("--max-words", type=int, default=DEFAULT_MAX_WORDS)
     parser.add_argument("--use-llm", action="store_true")
+    parser.add_argument("--skill-md", default=None,
+                        help="Compact channel SKILL.md injected into the LLM prompt")
+    parser.add_argument("--channel", default="toon-explainer")
     parser.add_argument("--parse-cenas", default=None,
                         help="Parse operator-edited cenas.md into scenes.json (0 LLM)")
     parser.add_argument("--scenes-out", default=None)
@@ -705,11 +840,22 @@ def main(argv: Optional[list] = None) -> int:
             raise ScriptDirectorError("--topic is required (or use --parse-cenas)")
         enabled = bool(args.use_llm or os.environ.get("ARTGEN_V3_USE_LLM", "").strip()
                        in ("1", "true", "yes"))
-        script = _maybe_llm_script(args.topic, args.max_words, enabled)
+        skill_md = ""
+        if args.skill_md:
+            sp = Path(args.skill_md)
+            if sp.is_dir():
+                sp = sp / "SKILL.md"
+            if sp.is_file():
+                skill_md = sp.read_text(encoding="utf-8")
+        script = _maybe_llm_script(args.topic, args.max_words, enabled,
+                                   skill_md=skill_md, manifest=manifest)
         if script is None:
             script = generate_script(args.topic, args.max_words)
             script.setdefault("source", "template")
-        beats = build_beats(script, manifest)
+        if isinstance(script.get("beats"), list) and script["beats"]:
+            beats = script["beats"]
+        else:
+            beats = build_beats(script, manifest)
         validate_against_library(list(beats), manifest)
         scenes_doc = beats_to_scenes(
             beats, manifest, topic=args.topic, style_id=args.style_id,

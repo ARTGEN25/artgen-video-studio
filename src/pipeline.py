@@ -40,12 +40,16 @@ if str(SRC_DIR) not in sys.path:
 
 import audio_aligner as aa  # noqa: E402
 import script_director  # noqa: E402
+import skill_pack as sp  # noqa: E402
 from adapters import AdapterError, get_adapter  # noqa: E402
 
 VIDEO_STAGES = ("edit_only", "build_only", "all")
 DEFAULT_STYLE_ID = "toon-explainer"
+DEFAULT_CHANNEL_ID = sp.DEFAULT_CHANNEL_ID
 DEFAULT_FPS = 24
 PY = sys.executable
+CHANNEL_TAG_RE = re.compile(r"^\s*\[CHANNEL:([A-Za-z0-9_-]+)\]\s*", re.I)
+CHANNEL_FOLDER_RE = re.compile(r"^\s*channel:([A-Za-z0-9_-]+)\s*", re.I)
 
 
 def _parse_bool(value: Any) -> bool:
@@ -70,6 +74,53 @@ def _dims(fmt: str, draft: bool = False) -> Tuple[int, int]:
     if fmt == "9:16":
         return (540, 960) if draft else (1080, 1920)
     return (960, 540) if draft else (1920, 1080)
+
+
+def _channel_slug(value: Any) -> str:
+    return re.sub(r"[^a-z0-9-]+", "-", str(value or "").strip().lower()).strip("-")
+
+
+def parse_channel_topic(topic: Any, raw_folder: Any = "",
+                        channel: Any = "") -> Dict[str, Any]:
+    """Parse ``[CHANNEL:<slug>]`` topic prefix / ``channel:<slug>`` raw_folder.
+
+    Returns a clean topic without the tag plus the resolved channel_id and
+    source. Zero gateway/Brain input changes are needed: the tag rides inside
+    the existing ``topic`` / ``raw_folder`` strings.
+    """
+    topic_text = " ".join(str(topic or "").split())
+    raw_text = str(raw_folder or "").strip()
+    tag_channel = ""
+    m = CHANNEL_TAG_RE.match(topic_text)
+    if m:
+        tag_channel = _channel_slug(m.group(1))
+        topic_text = topic_text[m.end():].strip()
+    raw_channel = ""
+    fm = CHANNEL_FOLDER_RE.match(raw_text)
+    if fm:
+        raw_channel = _channel_slug(fm.group(1))
+        raw_text = raw_text[fm.end():].strip()
+    explicit = _channel_slug(channel)
+    if explicit and explicit != DEFAULT_CHANNEL_ID:
+        chosen, source = explicit, "arg"
+    elif tag_channel:
+        chosen, source = tag_channel, "topic_tag"
+    elif raw_channel:
+        chosen, source = raw_channel, "raw_folder_tag"
+    elif explicit:
+        chosen, source = explicit, "arg"
+    else:
+        chosen, source = DEFAULT_CHANNEL_ID, "default"
+    if not chosen:
+        chosen, source = DEFAULT_CHANNEL_ID, "default"
+    return {
+        "channel_id": chosen,
+        "topic": topic_text,
+        "raw_folder": raw_text,
+        "channel_source": source,
+        "tag_channel": tag_channel,
+        "raw_folder_channel": raw_channel,
+    }
 
 
 class _Run:
@@ -121,40 +172,93 @@ def _copy_library_minimal(src: Path, dst: Path) -> None:
             shutil.copytree(src / sub, dst / sub, dirs_exist_ok=True)
 
 
-def _load_style_library(adapter, style_id: str, work_dir: Path,
-                        run: _Run) -> Tuple[Path, Path]:
+def _load_skill_assets(adapter, channel_id: str, work_dir: Path, run: _Run,
+                       materialize: bool = True,
+                       prefer_existing: bool = False) -> Dict[str, Any]:
+    """Load the Channel Skill Pack (adapter -> existing -> bundled)."""
+    channel = _channel_slug(channel_id) or DEFAULT_CHANNEL_ID
+    skill_dir = work_dir / "skill"
+    skill_dir.mkdir(parents=True, exist_ok=True)
+    skill: Optional[Dict[str, Any]] = None
+    source = ""
+    if prefer_existing and (skill_dir / "skill.json").is_file():
+        try:
+            skill = sp.load_skill_pack(skill_dir)
+            source = "checkpoint"
+        except Exception as exc:  # noqa: BLE001
+            run.lines.append("checkpoint skill load skipped: %s" % _scrub(str(exc))[:160])
+    if skill is None:
+        bundled = REPO_ROOT / "skills" / channel
+        if (bundled / "skill.json").is_file():
+            try:
+                shutil.copyfile(bundled / "skill.json", skill_dir / "skill.json")
+                if (bundled / "SKILL.md").is_file():
+                    shutil.copyfile(bundled / "SKILL.md", skill_dir / "SKILL.md")
+                skill = sp.load_skill_pack(skill_dir)
+                if not (skill_dir / "SKILL.md").is_file():
+                    sp.write_skill_pack(skill, skill_dir)
+                source = "bundled"
+            except Exception as exc:  # noqa: BLE001 - fall through to adapter/built
+                run.lines.append("bundled skill load skipped: %s" % _scrub(str(exc))[:160])
+                skill = None
+    if skill is None and adapter is not None:
+        try:
+            sp.load_channel_skill(channel, skill_dir, adapter)
+            skill = sp.load_skill_pack(skill_dir)
+            source = "adapter"
+        except Exception as exc:  # noqa: BLE001 - fall back to bundled pack
+            run.lines.append("skill adapter load skipped: %s" % _scrub(str(exc))[:160])
+    if skill is None:
+        try:
+            skill = sp.build_skill_pack(channel)
+            sp.write_skill_pack(skill, skill_dir)
+            source = "built"
+        except Exception as exc:  # noqa: BLE001
+            raise RuntimeError("unknown channel skill pack '%s': %s" % (
+                channel, _scrub(str(exc))[:200])) from exc
+    sp.validate_skill(skill)
+    skill_md_path = skill_dir / "SKILL.md"
+    if not skill_md_path.is_file():
+        sp.write_skill_pack(skill, skill_dir)
     style_dir = work_dir / "style"
     lib_dir = work_dir / "library"
-    style_ok = False
-    try:
-        import style_extractor as se
-        se.load_style_pack(style_id, style_dir, adapter)
-        style_ok = (style_dir / "style.json").is_file()
-    except Exception as exc:  # noqa: BLE001 - fall back to bundled starter
-        run.lines.append("style adapter load skipped: %s" % _scrub(str(exc))[:180])
-    if not style_ok:
-        starter = REPO_ROOT / "styles" / style_id
-        if not (starter / "style.json").is_file():
-            raise RuntimeError("unknown style_id '%s' (no starter or adapter pack)" % style_id)
-        style_dir.mkdir(parents=True, exist_ok=True)
-        shutil.copyfile(starter / "style.json", style_dir / "style.json")
-        if (starter / "estilo.md").is_file():
-            shutil.copyfile(starter / "estilo.md", style_dir / "estilo.md")
-        run.log("STYLE starter=%s" % style_id)
-    lib_ok = False
-    try:
-        import library_builder as lb
-        lb.load_library_pack(style_id, lib_dir, adapter)
-        lib_ok = (lib_dir / "manifest.json").is_file()
-    except Exception as exc:  # noqa: BLE001 - fall back to bundled starter
-        run.lines.append("library adapter load skipped: %s" % _scrub(str(exc))[:180])
-    if not lib_ok:
-        starter = REPO_ROOT / "library" / style_id
-        if not (starter / "manifest.json").is_file():
-            raise RuntimeError("unknown library for style_id '%s'" % style_id)
-        _copy_library_minimal(starter, lib_dir)
-        run.log("LIBRARY starter=%s" % style_id)
-    return style_dir, lib_dir
+    if materialize:
+        mat = sp.materialize_assets(skill, style_dir, lib_dir)
+        style_dir = mat["style_dir"]
+        lib_dir = mat["lib_dir"]
+    summary = sp.validate_skill(skill)
+    info = {
+        "channel_id": summary["channel_id"],
+        "style_id": summary["style_id"],
+        "source": source,
+        "skill_md": str(skill_md_path),
+        "skill_md_bytes": summary["skill_md_bytes"],
+        "prompt_budget_bytes": summary["budget_bytes"],
+        "characters": summary["characters"],
+        "props": summary["props"],
+        "brows": summary["brows"],
+        "mouths": summary["mouths"],
+        "emotion_combos": summary["emotion_combos"],
+        "critic_learnings": summary["critic_learnings"],
+        "palette_sha": summary["palette_sha"],
+        "discovery_steps": 0,
+    }
+    run.log("SKILL_PACK channel=%s source=%s style=%s skill_md_bytes=%d budget=%d "
+            "chars=%d props=%d brows=%d mouths=%d discovery_steps=0" % (
+                info["channel_id"], source, info["style_id"],
+                info["skill_md_bytes"], info["prompt_budget_bytes"],
+                len(info["characters"]), len(info["props"]),
+                info["brows"], info["mouths"]))
+    return {
+        "skill": skill,
+        "summary": summary,
+        "skill_dir": skill_dir,
+        "skill_json": skill_dir / "skill.json",
+        "skill_md": skill_md_path,
+        "style_dir": style_dir,
+        "lib_dir": lib_dir,
+        "info": info,
+    }
 
 
 def _pull_raw_voice(adapter, raw_folder: str, work_dir: Path, run: _Run) -> Optional[Path]:
@@ -220,23 +324,38 @@ def _synthetic_voice(text: str, out_path: Path) -> float:
 
 def _prepare_assets(adapter, base: Dict[str, Any], task_id: str, topic: str,
                     fmt: str, style_id: str, raw_folder: str, work_dir: Path,
-                    run: _Run, emit_stages: bool = True) -> Dict[str, Any]:
+                    run: _Run, emit_stages: bool = True,
+                    channel_id: str = DEFAULT_CHANNEL_ID,
+                    skill_assets: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
     if emit_stages:
         run.emit_stage(adapter, base, "1/4: style_and_script")
-    style_dir, lib_dir = _load_style_library(adapter, style_id, work_dir, run)
+    if skill_assets is None:
+        skill_assets = _load_skill_assets(adapter, channel_id, work_dir, run)
+    style_dir = skill_assets["style_dir"]
+    lib_dir = skill_assets["lib_dir"]
+    skill_info = skill_assets["info"]
+    skill = skill_assets["skill"]
+    skill_md = skill_assets["skill_md"]
+    effective_style = str(skill.get("style_id") or style_id)
+    script_rules = skill.get("script_rules") or {}
+    voice_cfg = skill.get("voice") or {}
+    caption_cfg = skill.get("caption") or {}
     raw_voice = _pull_raw_voice(adapter, raw_folder, work_dir, run)
 
     script_dir = work_dir / "script"
     cmd = [
         PY, str(SRC_DIR / "script_director.py"),
-        "--topic", topic, "--format", fmt, "--style-id", style_id,
+        "--topic", topic, "--format", fmt, "--style-id", effective_style,
         "--library", str(lib_dir), "--out-dir", str(script_dir),
+        "--max-words", str(int(script_rules.get("max_words", 90))),
+        "--channel", str(skill_info["channel_id"]),
+        "--skill-md", str(skill_md),
     ]
     use_llm = bool(
-        os.environ.get("GEMINI_API_KEY", "").strip() and
-        (os.environ.get("ARTGEN_V3_LLM_CMD", "").strip() or
-         _parse_bool(os.environ.get("ARTGEN_V3_USE_LLM")) or
-         shutil.which("opencode") or shutil.which("gemini")))
+        os.environ.get("GEMINI_API_KEY", "").strip() or
+        os.environ.get("ARTGEN_V3_LLM_CMD", "").strip() or
+        _parse_bool(os.environ.get("ARTGEN_V3_USE_LLM")) or
+        shutil.which("opencode") or shutil.which("gemini"))
     if use_llm:
         cmd.append("--use-llm")
     script_res = run.cmd(cmd)
@@ -259,7 +378,10 @@ def _prepare_assets(adapter, base: Dict[str, Any], task_id: str, topic: str,
     align_cmd = [
         PY, str(SRC_DIR / "audio_aligner.py"),
         "--text", narration, "--out-dir", str(audio_dir),
-        "--max-pause-ms", "120", "--no-whisper",
+        "--voice", str(voice_cfg.get("voice", aa.DEFAULT_VOICE)),
+        "--rate", str(voice_cfg.get("rate", "+14%")),
+        "--max-pause-ms", str(int(voice_cfg.get("max_pause_ms", 120))),
+        "--no-whisper",
         "--scenes", str(scenes_initial), "--scenes-out", str(snapped),
     ]
     audio_mode = "custom_voice" if raw_voice else "edge_tts"
@@ -301,11 +423,14 @@ def _prepare_assets(adapter, base: Dict[str, Any], task_id: str, topic: str,
         "--words", str(words_root),
         "--style", str(style_dir / "style.json"),
         "--out", str(captions_ass),
+        "--max-words", str(int(caption_cfg.get("max_words", 4))),
+        "--margin-v", str(int(caption_cfg.get("margin_v", 520))),
         "--play-res-x", str(final_w), "--play-res-y", str(final_h),
     ])
     meta = {
         "task_id": task_id, "topic": topic, "format": fmt,
-        "style_id": style_id, "fps": DEFAULT_FPS,
+        "style_id": effective_style, "channel_id": skill_info["channel_id"],
+        "skill_pack": skill_info, "fps": DEFAULT_FPS,
         "audio_duration_sec": round(audio_duration, 4),
         "audio_mode": audio_mode, "words_count": int(align_report.get("words", 0)),
         "scene_count": len(scenes),
@@ -313,6 +438,10 @@ def _prepare_assets(adapter, base: Dict[str, Any], task_id: str, topic: str,
     (work_dir / "audio_meta.json").write_text(json.dumps(meta, indent=2) + "\n", encoding="utf-8")
     return {
         "work_dir": work_dir, "style_dir": style_dir, "lib_dir": lib_dir,
+        "skill_dir": skill_assets["skill_dir"],
+        "skill_md": skill_assets["skill_md"],
+        "skill_info": skill_info,
+        "channel_id": skill_info["channel_id"],
         "script_dir": script_dir,
         "historia_md": work_dir / "historia.md",
         "cenas_md": work_dir / "cenas.md",
@@ -384,6 +513,9 @@ def _render_and_critique(adapter, base: Dict[str, Any], assets: Dict[str, Any],
     estilo = assets["style_dir"] / "estilo.md"
     if estilo.is_file():
         critic_cmd += ["--estilo", str(estilo)]
+    skill_md = assets.get("skill_md")
+    if skill_md and Path(skill_md).is_file():
+        critic_cmd += ["--skill-md", str(skill_md)]
     if use_vision:
         critic_cmd.append("--vision")
     critic_res = run.cmd(critic_cmd, check=False)
@@ -455,6 +587,9 @@ def _write_checkpoint(work_dir: Path, ckpt_path: Path, assets: Dict[str, Any],
     shutil.copyfile(contact_sheet, staging / "contact_sheet.png")
     shutil.copytree(assets["style_dir"], staging / "style", dirs_exist_ok=True)
     _copy_library_minimal(assets["lib_dir"], staging / "library")
+    skill_dir = assets.get("skill_dir")
+    if skill_dir and Path(skill_dir).is_dir():
+        shutil.copytree(Path(skill_dir), staging / "skill", dirs_exist_ok=True)
     (staging / "checkpoint_meta.json").write_text(
         json.dumps(meta, indent=2) + "\n", encoding="utf-8")
     ckpt_path.parent.mkdir(parents=True, exist_ok=True)
@@ -515,7 +650,8 @@ def _run_edit(args, adapter, base: Dict[str, Any], task_id: str, safe: str,
     started = time.perf_counter()
     assets = _prepare_assets(
         adapter, base, task_id, args.topic, args.format, args.style_id,
-        args.raw_folder, work_dir, run, emit_stages=True)
+        args.raw_folder, work_dir, run, emit_stages=True,
+        channel_id=getattr(args, "channel_id", DEFAULT_CHANNEL_ID))
     use_vision = bool(os.environ.get("GEMINI_API_KEY", "").strip() and
                       not _parse_bool(getattr(args, "no_vision", False)))
     if use_vision:
@@ -534,11 +670,19 @@ def _run_edit(args, adapter, base: Dict[str, Any], task_id: str, safe: str,
     # Keep repaired draft scenes as the canonical scenes for checkpoint.
     if draft["critic_scenes_out"].is_file():
         shutil.copyfile(draft["critic_scenes_out"], work_dir / "scenes.json")
+    try:
+        sp.record_critic_learning(
+            assets["skill_dir"], draft["critic_report"],
+            learnings_path=work_dir / "learnings" / "video.md")
+    except Exception:  # noqa: BLE001 - learning update must never break edit
+        pass
 
     ckpt_path = work_dir / ("ckpt_%s.tar.gz" % safe)
     meta = {
         "task_id": task_id, "topic": args.topic, "format": args.format,
-        "style_id": args.style_id, "stage": args.stage,
+        "style_id": assets["skill_info"]["style_id"], "stage": args.stage,
+        "channel_id": assets["channel_id"],
+        "skill_pack": assets["skill_info"],
         "audio_duration_sec": round(assets["audio_duration_sec"], 4),
         "critic_passed": bool(draft["critic_report"].get("passed")),
         "rounds_used": int(draft["critic_report"].get("rounds_used", 0)),
@@ -562,6 +706,8 @@ def _run_edit(args, adapter, base: Dict[str, Any], task_id: str, safe: str,
     elapsed = round(time.perf_counter() - started, 3)
     telemetry = {
         "elapsed_edit_sec": elapsed,
+        "channel_id": assets["channel_id"],
+        "skill_pack": assets["skill_info"],
         "critic_passed": bool(draft["critic_report"].get("passed")),
         "rounds_used": int(draft["critic_report"].get("rounds_used", 0)),
         "failed_scene_ids": draft["critic_report"].get("failed_scene_ids", []),
@@ -581,19 +727,42 @@ def _run_edit(args, adapter, base: Dict[str, Any], task_id: str, safe: str,
         "ckpt_path": ckpt_path, "ckpt_name": ckpt_path.name,
         "preview_url": _artifact_url(preview_up),
         "telemetry": telemetry, "elapsed_sec": elapsed,
+        "channel_id": assets["channel_id"],
+        "skill_info": assets["skill_info"],
     }
 
 
 def _load_restored_assets(args, work_dir: Path, restored: Path,
-                          run: _Run) -> Dict[str, Any]:
+                          run: _Run, adapter=None) -> Dict[str, Any]:
     cenas = restored / "cenas.md"
     if not cenas.is_file():
         raise RuntimeError("checkpoint missing cenas.md")
+    channel_id = getattr(args, "channel_id", DEFAULT_CHANNEL_ID) or DEFAULT_CHANNEL_ID
+    for meta_name in ("checkpoint_meta.json", "audio_meta.json"):
+        mp = restored / meta_name
+        if mp.is_file():
+            try:
+                mdata = json.loads(mp.read_text(encoding="utf-8"))
+                if mdata.get("channel_id"):
+                    channel_id = str(mdata["channel_id"])
+            except Exception:  # noqa: BLE001
+                pass
+    skill_dir = work_dir / "skill"
+    if (restored / "skill" / "skill.json").is_file():
+        skill_dir.mkdir(parents=True, exist_ok=True)
+        for name in ("skill.json", "SKILL.md"):
+            src = restored / "skill" / name
+            if src.is_file():
+                shutil.copyfile(src, skill_dir / name)
+    skill_assets = _load_skill_assets(
+        adapter, channel_id, work_dir, run, materialize=False, prefer_existing=True)
     style_dir = restored / "style"
     lib_dir = restored / "library"
     if not (style_dir / "style.json").is_file() or not (lib_dir / "manifest.json").is_file():
-        style_dir, lib_dir = _load_style_library(adapter=None, style_id=args.style_id,
-                                                 work_dir=work_dir, run=run)
+        mat = sp.materialize_assets(skill_assets["skill"], work_dir / "style",
+                                    work_dir / "library")
+        style_dir, lib_dir = mat["style_dir"], mat["lib_dir"]
+    skill_info = skill_assets["info"]
     for name in ("historia.md", "final_audio.wav", "captions.ass", "words.json"):
         src = restored / name
         if not src.is_file():
@@ -635,7 +804,9 @@ def _load_restored_assets(args, work_dir: Path, restored: Path,
                if (restored / n).is_file() or (work_dir / n).is_file()]
     meta = {
         "task_id": audio_meta.get("task_id", ""), "topic": args.topic,
-        "format": args.format, "style_id": args.style_id, "fps": DEFAULT_FPS,
+        "format": args.format, "style_id": skill_info["style_id"],
+        "channel_id": skill_info["channel_id"], "skill_pack": skill_info,
+        "fps": DEFAULT_FPS,
         "audio_duration_sec": round(audio_dur, 4),
         "words_count": len(words_doc) if isinstance(words_doc, list) else len(words_doc.get("words", [])),
         "scene_count": len(snapped.get("scenes", [])),
@@ -643,6 +814,10 @@ def _load_restored_assets(args, work_dir: Path, restored: Path,
     }
     return {
         "work_dir": work_dir, "style_dir": style_dir, "lib_dir": lib_dir,
+        "skill_dir": skill_assets["skill_dir"],
+        "skill_md": skill_assets["skill_md"],
+        "skill_info": skill_info,
+        "channel_id": skill_info["channel_id"],
         "script_dir": work_dir,
         "historia_md": work_dir / "historia.md",
         "cenas_md": work_dir / "cenas.md",
@@ -674,18 +849,29 @@ def _run_build(args, adapter, base: Dict[str, Any], task_id: str, safe: str,
         run.log("RESTORE source=edit_cache assets=reused")
     elif args.resume_ckpt:
         restored, _ckpt_path = _restore_checkpoint(adapter, args.resume_ckpt, work_dir, run)
-        assets = _load_restored_assets(args, work_dir, restored, run)
+        assets = _load_restored_assets(args, work_dir, restored, run, adapter=adapter)
     else:
         run.log("RESTORE source=none (no resume_ckpt; generating fresh assets)")
         fresh = _prepare_assets(
             adapter, base, task_id, args.topic, args.format, args.style_id,
-            args.raw_folder, work_dir, run, emit_stages=False)
+            args.raw_folder, work_dir, run, emit_stages=False,
+            channel_id=getattr(args, "channel_id", DEFAULT_CHANNEL_ID))
         fresh["llm_calls"] = 0
         fresh["cache_hits"] = 0
         fresh["cache_hit_assets"] = []
         assets = fresh
     use_vision = bool(os.environ.get("GEMINI_API_KEY", "").strip() and
                       not _parse_bool(getattr(args, "no_vision", False)))
+    if use_vision:
+        try:
+            qc = adapter.quota_check("video_visual_critic", {"task_id": task_id})
+            if not qc.get("allowed", False):
+                run.log("VISION quota denied (%s); deterministic critic only" %
+                        _scrub(qc.get("reason", "")))
+                use_vision = False
+        except Exception as exc:  # noqa: BLE001
+            run.lines.append("quota_check skipped: %s" % _scrub(str(exc))[:160])
+            use_vision = False
     final = _render_and_critique(
         adapter, base, assets, work_dir, args.format, "final",
         draft=False, use_vision=use_vision, run=run)
@@ -710,6 +896,8 @@ def _run_build(args, adapter, base: Dict[str, Any], task_id: str, safe: str,
         "task_id": task_id, "run_id": base.get("run_id", ""),
         "mode": "VIDEO_STUDIO", "source": "video-studio",
         "topic": args.topic, "format": args.format, "stage": args.stage,
+        "channel_id": assets["channel_id"],
+        "skill_pack": assets["skill_info"],
         "status": "DONE", "gpu_route": "cpp_procedural",
         "cache_hits": int(assets.get("cache_hits", 0)),
         "cache_hit_assets": assets.get("cache_hit_assets", []),
@@ -737,13 +925,15 @@ def _run_build(args, adapter, base: Dict[str, Any], task_id: str, safe: str,
             run.log("LOG_UPLOAD_WARN %s" % log_up.get("code", "failed"))
     except Exception as exc:  # noqa: BLE001 - log upload must not fail final
         run.lines.append("log upload warning: %s" % _scrub(str(exc))[:160])
-    log_res = adapter.emit_log(dict(meta, summary="V4 final built", status="DONE"))
+    log_res = adapter.emit_log(dict(meta, summary="V5 final built", status="DONE"))
     if str(log_res.get("status") or "").lower() == "error":
         run.lines.append("VIDEO_LOG_WARN: " + str(log_res.get("message", "")))
     result_payload = {
         "task_id": task_id, "run_id": base.get("run_id", ""),
         "mode": "VIDEO_STUDIO", "source": "video-studio",
         "topic": args.topic, "format": args.format, "stage": args.stage,
+        "channel_id": assets["channel_id"],
+        "skill_pack": assets["skill_info"],
         "status": "DONE", "result": "DONE",
         "gpu_route": "cpp_procedural",
         "cache_hits": int(assets.get("cache_hits", 0)),
@@ -761,9 +951,13 @@ def _run_build(args, adapter, base: Dict[str, Any], task_id: str, safe: str,
             "llm_calls": int(assets.get("llm_calls", 0)),
             "elapsed_build_sec": elapsed,
             "contact_sheet": str(final["contact_sheet"]),
+            "channel_id": assets["channel_id"],
+            "skill_pack": assets["skill_info"],
+            "discovery_steps": 0,
         },
-        "summary": "V4 pipeline finished %s (%s, %dx%d)" % (
-            task_id, args.format, streams.get("width", 0) or _dims(args.format)[0],
+        "summary": "V5 pipeline finished %s channel=%s (%s, %dx%d)" % (
+            task_id, assets["channel_id"], args.format,
+            streams.get("width", 0) or _dims(args.format)[0],
             _dims(args.format)[1]),
     }
     tr = adapter.emit_task_result(result_payload)
@@ -777,6 +971,8 @@ def _run_build(args, adapter, base: Dict[str, Any], task_id: str, safe: str,
         "task_id": task_id,
         "format": args.format,
         "stage": args.stage,
+        "channel_id": assets["channel_id"],
+        "skill_pack": assets["skill_info"],
         "adapter": type(adapter).__name__,
         "preview_workspace": "",
         "ckpt_workspace": "video_checkpoints" if args.resume_ckpt else "",
@@ -819,7 +1015,7 @@ def _report_failure(adapter, base: Dict[str, Any], work_dir: Path, run: _Run,
         payload = dict(base)
         payload.update({
             "status": "FAILED", "result": "FAILED", "error": err,
-            "summary": "V4 pipeline failed: " + err[:200],
+            "summary": "V5 pipeline failed: " + err[:200],
         })
         adapter.emit_task_result(payload)
         try:
@@ -848,10 +1044,18 @@ def run_pipeline(args: argparse.Namespace) -> Dict[str, Any]:
     work_dir.mkdir(parents=True, exist_ok=True)
     run = _Run(work_dir)
     adapter = get_adapter(args.adapter)
+    parsed = parse_channel_topic(
+        args.topic, getattr(args, "raw_folder", ""),
+        getattr(args, "channel", ""))
+    args.topic = parsed["topic"]
+    args.raw_folder = parsed["raw_folder"]
+    args.channel_id = parsed["channel_id"]
     base = {
         "task_id": task_id, "run_id": run_id, "mode": "VIDEO_STUDIO",
-        "source": "video-studio", "topic": str(args.topic),
+        "source": "video-studio", "topic": args.topic,
         "format": fmt, "stage": stage,
+        "channel_id": parsed["channel_id"],
+        "channel_source": parsed["channel_source"],
     }
     try:
         if stage == "build_only":
@@ -862,6 +1066,8 @@ def run_pipeline(args: argparse.Namespace) -> Dict[str, Any]:
             awaiting_payload.update({
                 "status": "awaiting_approval",
                 "result": "awaiting_approval",
+                "channel_id": edit["channel_id"],
+                "skill_pack": edit["skill_info"],
                 "approval_id": "apr_" + safe,
                 "ckpt_name": edit["ckpt_name"],
                 "storyboard_url": _artifact_url(edit["cenas_up"]),
@@ -869,7 +1075,8 @@ def run_pipeline(args: argparse.Namespace) -> Dict[str, Any]:
                 "telemetry": dict(edit["telemetry"],
                                   ckpt_bytes=edit["ckpt_path"].stat().st_size,
                                   contact_sheet_url=_artifact_url(edit["sheet_up"])),
-                "summary": "V4 draft ready for approval (%s, stage=%s)" % (task_id, stage),
+                "summary": "V5 draft ready for approval (%s, channel=%s, stage=%s)" % (
+                    task_id, edit["channel_id"], stage),
             })
             tr = adapter.emit_task_result(awaiting_payload)
             if str(tr.get("status") or "").lower() == "error":
@@ -894,6 +1101,8 @@ def run_pipeline(args: argparse.Namespace) -> Dict[str, Any]:
                 "task_id": task_id,
                 "format": fmt,
                 "stage": stage,
+                "channel_id": edit["channel_id"],
+                "skill_pack": edit["skill_info"],
                 "adapter": type(adapter).__name__,
                 "preview_workspace": edit["preview_up"].get("workspace"),
                 "ckpt_workspace": edit["ckpt_up"].get("workspace"),
@@ -927,6 +1136,8 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--topic", required=True)
     parser.add_argument("--format", default="9:16")
     parser.add_argument("--style-id", default=DEFAULT_STYLE_ID)
+    parser.add_argument("--channel", default=DEFAULT_CHANNEL_ID,
+                        help="Channel skill pack id (also parsed from [CHANNEL:<id>] topic tag)")
     parser.add_argument("--raw-folder", default="")
     parser.add_argument("--stage", default="edit_only")
     parser.add_argument("--resume-ckpt", default="")

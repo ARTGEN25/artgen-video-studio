@@ -14,6 +14,19 @@ This repo is one of the studios in the ARTGEN split:
 | **Video Studio** | **`ARTGEN25/artgen-video-studio`** | **video pipelines, audio, styles, library** |
 | Browser Studio | `ARTGEN25/artgen-browser-studio` | browser sessions, control plane, stream UI |
 
+## Status — Phase V0 → V5 100% COMPLETE
+
+All roadmap phases are implemented and CI-covered: V0 foundation/adapters,
+V1 C++ procedural engine, V2 style extractor + reusable library, V3 script/
+audio/SFX/captions, V4 contact-sheet visual critic + async edit/build flow,
+and **V5 Channel Skill Packs** (`src/skill_pack.py` +
+`skills/toon-explainer/{skill.json,SKILL.md}`, `--channel <id>` and
+`[CHANNEL:<slug>]` topic tag in `src/pipeline.py`, compact skill prompt
+injection into Gemini/opencode script generation and Vision critic, and
+deterministic/Layer-A fallbacks). CI runs `tests/test_v0_foundation.py`
+through `tests/test_v5_channel_skills.py`; the gateway keeps the same 7
+`video-studio.yml` dispatch inputs.
+
 ## Repository layout
 
 ```
@@ -24,15 +37,16 @@ src/
   video_audio.py     narration -> voice.mp3 + words.json (edge-tts + BGM ducking)
   style_extractor.py V2: visual style extraction
   library_builder.py V2: reusable asset library builder
-  script_director.py V3: topic -> script + storyboard
+  script_director.py V3/V5: topic + compact SKILL.md -> script + cenas.md
   audio_aligner.py   V3: word/scene alignment
   sfx_synth.py       V3: sound effects and beds
-  visual_critic.py   V4: contact-sheet visual critic
-  pipeline.py        orchestrates V0 probe pipeline + adapter events
+  visual_critic.py   V4/V5: contact-sheet critic + compact skill Vision prompt
+  skill_pack.py      V5: Channel Skill Pack build/validate/tar prompt budget
+  pipeline.py        V5: --channel + [CHANNEL:] tag, skill pack, async stages
 adapters/            SaaS adapter contract + Brain/local implementations
 styles/              extracted style packs (02_STYLES mirror)
 library/             reusable asset library records (03_LIBRARY mirror)
-skills/              channel skill packs (V5)
+skills/              channel skill packs (V5: toon-explainer/{skill.json,SKILL.md})
 tests/               deterministic foundation tests (no network)
 .github/workflows/   ci.yml + video-studio.yml (7-input gateway contract)
 ```
@@ -118,4 +132,6 @@ The workflow runs the deterministic V0 pipeline and reports through
 make -C cpp_engine
 python3 -m py_compile src/*.py adapters/*.py tests/*.py
 python3 tests/test_v0_foundation.py
+python3 tests/test_v5_channel_skills.py
+# CI runs test_v0_foundation .. test_v5_channel_skills (V0-V5)
 ```

@@ -73,3 +73,8 @@ jobs:
         run: |
           set -euo pipefail
           python3 tests/test_v4_critic_workflow.py
+
+      - name: Run V5 channel skill pack tests
+        run: |
+          set -euo pipefail
+          python3 tests/test_v5_channel_skills.py

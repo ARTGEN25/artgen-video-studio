@@ -410,21 +410,43 @@ def build_contact_sheet(segments: Sequence[Dict[str, Any]], out_png: Path) -> st
 # ---------------------------------------------------------------------------
 
 
+VISION_PROMPT_CHAR_BUDGET = 7500
+
+
+def build_vision_prompt(estilo_md: str, skill_md: str = "",
+                        scene_ids: Sequence[str] = ()) -> str:
+    """Build a compact Animation Director prompt (estilo + SKILL.md capped)."""
+    estilo = " ".join(str(estilo_md or "").split())[:3000]
+    skill = " ".join(str(skill_md or "").split())[:3000]
+    scene_list = ", ".join("S%s" % x for x in scene_ids)
+    parts = [
+        "You are a strict Animation Director. Review this contact sheet "
+        "(per scene: mid-frame plus zoomed character crop, labeled S<id>). "
+        "Check outline contrast, floor shadow, expression match and caption "
+        "safe-zone.",
+        "Scene ids: %s." % (scene_list or "(see labels)"),
+        "Style guide (estilo.md): " + estilo,
+    ]
+    if skill:
+        parts.append("Channel skill pack (SKILL.md): " + skill)
+    parts.append(
+        "Return strict JSON only: {\"passed\": bool, "
+        "\"failed_scene_ids\": [string ids], \"suggested_fixes\": [string], "
+        "\"notes\": string}.")
+    prompt = "\n\n".join(parts)
+    if len(prompt) > VISION_PROMPT_CHAR_BUDGET:
+        prompt = prompt[:VISION_PROMPT_CHAR_BUDGET]
+    return prompt
+
+
 def _vision_critic(contact_sheet: Path, estilo_md: str,
-                   scene_ids: Sequence[str]) -> Dict[str, Any]:
+                   scene_ids: Sequence[str],
+                   skill_md: str = "") -> Dict[str, Any]:
     key = os.environ.get("GEMINI_API_KEY", "").strip()
     if not key:
         return {"status": "skipped", "reason": "no GEMINI_API_KEY"}
     model = os.environ.get("ARTGEN_V4_VISION_MODEL", "gemini-2.5-flash").strip()
-    prompt = (
-        "You are a strict Animation Director. Review this contact sheet "
-        "(per scene: mid-frame plus zoomed character crop, labeled S<id>). "
-        "Check outline contrast, floor shadow, expression match and caption "
-        "safe-zone against this style guide:\n\n" + estilo_md[:4000] +
-        "\n\nReturn strict JSON only: {\"passed\": bool, "
-        "\"failed_scene_ids\": [string ids], \"suggested_fixes\": [string], "
-        "\"notes\": string}."
-    )
+    prompt = build_vision_prompt(estilo_md, skill_md=skill_md, scene_ids=scene_ids)
     try:
         image_b64 = base64.b64encode(contact_sheet.read_bytes()).decode("ascii")
         body = {
@@ -597,7 +619,7 @@ def _segment_path(segments_dir: Path, sid: str) -> Path:
 def evaluate_scenes(scenes_doc: Dict[str, Any], segments_dir: Optional[Path],
                     video_path: Optional[Path], style: Optional[Dict[str, Any]],
                     vision: bool = False, contacto_sheet: Optional[Path] = None,
-                    estilo_md: str = "") -> Dict[str, Any]:
+                    estilo_md: str = "", skill_md: str = "") -> Dict[str, Any]:
     scenes = scenes_doc.get("scenes") or []
     if not scenes:
         raise CriticError("no scenes to critique")
@@ -644,7 +666,8 @@ def evaluate_scenes(scenes_doc: Dict[str, Any], segments_dir: Optional[Path],
         if sheet_path is None:
             vision_res = {"status": "skipped", "reason": "contact sheet missing"}
         else:
-            vision_res = _vision_critic(sheet_path, estilo_md, list(scene_reports))
+            vision_res = _vision_critic(sheet_path, estilo_md, list(scene_reports),
+                                        skill_md=skill_md)
             if vision_res.get("status") == "ok":
                 for sid in vision_res.get("failed_scene_ids", []):
                     if sid in scene_reports and sid not in failed:
@@ -719,6 +742,7 @@ def run_critic(
     repair_video: Optional[Path] = None,
     scenes_out: Optional[Path] = None,
     estilo_path: Optional[Path] = None,
+    skill_md_path: Optional[Path] = None,
     max_rounds: int = MAX_ROUNDS_DEFAULT,
     vision: bool = False,
     repair: bool = True,
@@ -734,6 +758,13 @@ def run_critic(
         estilo_md = estilo_path.read_text(encoding="utf-8")
     elif style_path and (style_path.parent / "estilo.md").is_file():
         estilo_md = (style_path.parent / "estilo.md").read_text(encoding="utf-8")
+    skill_md = ""
+    if skill_md_path:
+        sp = Path(skill_md_path)
+        if sp.is_dir():
+            sp = sp / "SKILL.md"
+        if sp.is_file():
+            skill_md = sp.read_text(encoding="utf-8")
 
     original_scenes = scenes_path.read_text(encoding="utf-8")
     doc = _load_scenes_doc(scenes_path)
@@ -746,7 +777,7 @@ def run_critic(
     history: List[Dict[str, Any]] = []
     eval_res = evaluate_scenes(doc, segments_dir, video_path, style,
                                vision=vision, contacto_sheet=contact_sheet,
-                               estilo_md=estilo_md)
+                               estilo_md=estilo_md, skill_md=skill_md)
     initial_failed = list(eval_res["failed_scene_ids"])
     can_repair = bool(repair and segments_dir is not None and
                       work_dir is not None and repair_video is not None)
@@ -771,7 +802,7 @@ def run_critic(
         doc = _load_scenes_doc(working_scenes)
         eval_res = evaluate_scenes(doc, segments_dir, video_path, style,
                                    vision=vision, contacto_sheet=contact_sheet,
-                                   estilo_md=estilo_md)
+                                   estilo_md=estilo_md, skill_md=skill_md)
     elapsed = round(time.perf_counter() - started, 3)
     report: Dict[str, Any] = {
         "passed": bool(eval_res["passed"]),
@@ -834,6 +865,8 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--style", default=None)
     parser.add_argument("--library", default=None)
     parser.add_argument("--estilo", default=None)
+    parser.add_argument("--skill-md", default=None,
+                        help="Compact channel SKILL.md for the Vision Director prompt")
     parser.add_argument("--audio", default=None)
     parser.add_argument("--captions", default=None)
     parser.add_argument("--max-rounds", type=int, default=MAX_ROUNDS_DEFAULT)
@@ -859,6 +892,7 @@ def main(argv: Optional[list] = None) -> int:
             repair_video=Path(args.out_video) if args.out_video else None,
             scenes_out=Path(args.scenes_out) if args.scenes_out else None,
             estilo_path=Path(args.estilo) if args.estilo else None,
+            skill_md_path=Path(args.skill_md) if args.skill_md else None,
             max_rounds=args.max_rounds,
             vision=args.vision,
             repair=not args.no_repair,
