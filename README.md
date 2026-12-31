@@ -22,7 +22,7 @@ audio/SFX/captions, V4 contact-sheet visual critic + async edit/build flow,
 and **V5 Channel Skill Packs** (`src/skill_pack.py` +
 `skills/toon-explainer/{skill.json,SKILL.md}`, `--channel <id>` and
 `[CHANNEL:<slug>]` topic tag in `src/pipeline.py`, compact skill prompt
-injection into Gemini/opencode script generation and Vision critic, and
+injection into opencode CLI script generation and Vision critic, and
 deterministic/Layer-A fallbacks). CI runs `tests/test_v0_foundation.py`
 through `tests/test_v5_channel_skills.py`; the gateway keeps the same 7
 `video-studio.yml` dispatch inputs.
@@ -124,7 +124,11 @@ The workflow runs the deterministic V0 pipeline and reports through
 `adapters/artgen_bridge.py`: it uploads checkpoints/previews to the
 `video_checkpoints`/`video_previews` workspaces and posts `VIDEO_STAGE` and
 `TASK_RESULT` events to the Brain. Secrets required in this repo:
-`APPS_SCRIPT_URL`, `APPS_SCRIPT_TOKEN`; optional/manual: `GEMINI_API_KEY`.
+`APPS_SCRIPT_URL`, `APPS_SCRIPT_TOKEN`; optional `OPENCODE_MODEL` (default
+`opencode/deepseek-v4.1-flash-free`). The workflow attempts a fail-soft
+`opencode` CLI install; script/critic calls use `opencode` only and fall back
+deterministically when it is unavailable or disabled with
+`ARTGEN_DISABLE_OPENCODE=1` in tests.
 
 ## Local checks
 

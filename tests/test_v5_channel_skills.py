@@ -263,10 +263,22 @@ def test_two_topics_channel_skill_consistency():
     try:
         local_root = tmp / "local_root"
         capture = tmp / "llm_prompt.txt"
-        fake_llm = tmp / "fake_llm.sh"
+        args_log = tmp / "opencode_args.log"
+        fake_bin = tmp / "fake_bin"
+        fake_bin.mkdir()
+        fake_llm = fake_bin / "opencode"
         fake_llm.write_text(
             "#!/bin/sh\n"
-            "printf '%s' \"$1\" > \"$CAPTURE_FILE\"\n"
+            "printf '%s\\n' \"$@\" >> \"$ARGS_LOG\"\n"
+            "is_vision=0\n"
+            "prev=''\n"
+            "for a in \"$@\"; do\n"
+            "  [ \"$a\" = \"--file\" ] && is_vision=1\n"
+            "  prev=\"$a\"\n"
+            "done\n"
+            "if [ \"$is_vision\" = \"0\" ]; then\n"
+            "  printf '%s' \"$prev\" > \"$CAPTURE_FILE\"\n"
+            "fi\n"
             "echo '{}'\n",
             encoding="utf-8",
         )
@@ -274,10 +286,15 @@ def test_two_topics_channel_skill_consistency():
         env = dict(os.environ)
         env["VIDEO_LOCAL_ROOT"] = str(local_root)
         env["PYTHONPATH"] = str(ROOT)
-        env["ARTGEN_V3_LLM_CMD"] = str(fake_llm)
+        env["PATH"] = str(fake_bin) + os.pathsep + env.get("PATH", "")
         env["CAPTURE_FILE"] = str(capture)
-        env.pop("GEMINI_API_KEY", None)
-        env.pop("ARTGEN_V3_USE_LLM", None)
+        env["ARGS_LOG"] = str(args_log)
+        env["OPENCODE_MODEL"] = "opencode/deepseek-v4.1-flash-free"
+        for key in ("ARTGEN_DISABLE_OPENCODE", "ARTGEN_OPENCODE_DISABLED",
+                    "ARTGEN_OPENCODE_DISABLE", "ARTGEN_TEST_DISABLE_OPENCODE",
+                    "ARTGEN_DISABLE_LLM", "OPENCODE_DISABLED", "OPENCODE_DISABLE",
+                    "ARTGEN_V3_USE_LLM"):
+            env.pop(key, None)
 
         style = json.loads(STYLE_FILE.read_text(encoding="utf-8"))
         manifest = json.loads((LIB_DIR / "manifest.json").read_text(encoding="utf-8"))
@@ -315,6 +332,8 @@ def test_two_topics_channel_skill_consistency():
             out = json.loads(res.stdout.split("PIPELINE_OK", 1)[1].strip().splitlines()[0])
             assert out["status"] == "OK" and out["task_result_status"] == "DONE", out
             assert out["channel_id"] == "toon-explainer", out
+            assert out["script_source"] == "template", out
+            assert out["llm_calls"] == 1, out
             assert out["skill_pack"]["style_id"] == "toon-explainer", out["skill_pack"]
             assert out["skill_pack"]["discovery_steps"] == 0, out["skill_pack"]
             assert out["skill_pack"]["skill_md_bytes"] <= 10 * 1024, out["skill_pack"]
@@ -326,6 +345,9 @@ def test_two_topics_channel_skill_consistency():
             assert "Channel Skill Pack: toon-explainer" in prompt, prompt[:500]
             assert "Allowed characters:" in prompt and "guard" in prompt
             assert len(prompt) <= sd.LLM_PROMPT_CHAR_BUDGET, len(prompt)
+            args_text = args_log.read_text(encoding="utf-8")
+            assert "--auto" in args_text and "--model" in args_text, args_text[:500]
+            assert "opencode/deepseek-v4.1-flash-free" in args_text, args_text[:500]
 
             final_mp4 = local_root / "06_FINALS" / ("video_%s.mp4" % task_id)
             assert final_mp4.is_file() and final_mp4.stat().st_size > 10000, final_mp4
@@ -397,6 +419,7 @@ def test_two_topics_channel_skill_consistency():
 
         assert len(palettes) == 2 and palettes[0] == palettes[1] == expected_palette
         assert len(set(histories)) == 2, "distinct topics must yield distinct stories"
+        assert "--file" in args_log.read_text(encoding="utf-8")
         print("PASS v5_two_topics_consistency videos=2 palette_locked=true "
               "palette_sha=%s library=inventor+guard discovery_steps=0 "
               "topics=%r,%r" % (pal_shas[0], topics[0][1], topics[1][1]))

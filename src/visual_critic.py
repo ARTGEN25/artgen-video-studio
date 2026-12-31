@@ -8,9 +8,9 @@ vision director costs only 1-2 image calls.
 Layer A (deterministic, $0): ffmpeg raw-frame RGB variance (flat/blank),
 start->mid->end motion MAD (frozen scene), locked-palette color distance.
 
-Layer B (optional): when GEMINI_API_KEY is set and --vision is passed, sends
-contact_sheet.png + estilo.md to Gemini Vision as a strict Animation Director;
-offline/CI runs skip this layer gracefully.
+Layer B (optional): when opencode CLI is available on PATH and --vision is
+passed, sends contact_sheet.png + estilo.md to opencode as a strict Animation
+Director; offline/CI/disabled runs skip this layer gracefully.
 
 Bounded repair loop (max 2 rounds): applies deterministic suggested_fixes to
 the failed scenes only (expression bounce + camera boost, then fallback
@@ -21,7 +21,6 @@ MP4 segments stay byte-identical, then rebuilds contact_sheet.png.
 from __future__ import annotations
 
 import argparse
-import base64
 import json
 import math
 import os
@@ -31,7 +30,6 @@ import struct
 import subprocess
 import sys
 import time
-import urllib.request
 import zlib
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -442,35 +440,21 @@ def build_vision_prompt(estilo_md: str, skill_md: str = "",
 def _vision_critic(contact_sheet: Path, estilo_md: str,
                    scene_ids: Sequence[str],
                    skill_md: str = "") -> Dict[str, Any]:
-    key = os.environ.get("GEMINI_API_KEY", "").strip()
-    if not key:
-        return {"status": "skipped", "reason": "no GEMINI_API_KEY"}
-    model = os.environ.get("ARTGEN_V4_VISION_MODEL", "gemini-2.5-flash").strip()
-    prompt = build_vision_prompt(estilo_md, skill_md=skill_md, scene_ids=scene_ids)
     try:
-        image_b64 = base64.b64encode(contact_sheet.read_bytes()).decode("ascii")
-        body = {
-            "contents": [{"parts": [
-                {"text": prompt},
-                {"inline_data": {"mime_type": "image/png", "data": image_b64}},
-            ]}],
-            "generationConfig": {"temperature": 0.0, "responseMimeType": "application/json"},
-        }
-        url = ("https://generativelanguage.googleapis.com/v1beta/models/"
-               "%s:generateContent?key=%s" % (model, key))
-        req = urllib.request.Request(
-            url, data=json.dumps(body).encode("utf-8"),
-            headers={"Content-Type": "application/json"}, method="POST")
-        with urllib.request.urlopen(req, timeout=45) as resp:
-            payload = json.loads(resp.read().decode("utf-8"))
-        texts = []
-        for cand in payload.get("candidates", []) or []:
-            for part in ((cand.get("content") or {}).get("parts") or []):
-                if "text" in part:
-                    texts.append(str(part["text"]))
-        raw = "\n".join(texts).strip()
-        m = re.search(r"\{.*\}", raw, re.S)
-        parsed = json.loads(m.group(0)) if m else {}
+        import script_director as sd
+    except Exception as exc:  # noqa: BLE001 - optional hook import failure
+        return {"status": "skipped", "reason": "opencode import failed: %s" % str(exc)[:120]}
+    if not sd.opencode_available():
+        return {"status": "skipped", "reason": "opencode unavailable/disabled"}
+    prompt = build_vision_prompt(estilo_md, skill_md=skill_md, scene_ids=scene_ids)
+    model = sd.opencode_model()
+    text = sd.run_opencode(prompt, file_path=contact_sheet, model=model)
+    if not text:
+        return {"status": "skipped", "reason": "opencode returned no response"}
+    try:
+        parsed = sd._extract_json_object(text)
+        if not isinstance(parsed, dict) or not parsed:
+            return {"status": "skipped", "reason": "opencode returned no json"}
         known = set(str(x) for x in scene_ids)
         failed = [str(x) for x in parsed.get("failed_scene_ids", []) if str(x) in known]
         if not parsed.get("passed", True) and not failed:

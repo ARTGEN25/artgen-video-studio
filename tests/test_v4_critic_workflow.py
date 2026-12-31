@@ -205,7 +205,7 @@ def test_visual_critic_selective_repair():
 
         critic_dir = tmp / "critic"
         env = dict(os.environ)
-        env.pop("GEMINI_API_KEY", None)  # offline -> Layer B must skip cleanly
+        env["ARTGEN_DISABLE_OPENCODE"] = "1"  # offline -> Layer B must skip cleanly
         cres = _run([
             sys.executable, str(VISUAL_CRITIC),
             "--scenes", str(scenes_path),
@@ -273,15 +273,22 @@ def test_full_async_edit_then_build():
         raw_dir.mkdir(parents=True)
         _write_tone_wav(raw_dir / "voz.wav", [0.95, 0.95, 0.95])
         marker = tmp / "llm_called.marker"
-        fake_llm = tmp / "fake_llm.sh"
+        fake_bin = tmp / "fake_bin"
+        fake_bin.mkdir()
+        fake_llm = fake_bin / "opencode"
         fake_llm.write_text(
             "#!/bin/sh\ntouch '%s'\necho '{}'\n" % marker, encoding="utf-8")
         fake_llm.chmod(0o755)
         env = dict(os.environ)
         env["VIDEO_LOCAL_ROOT"] = str(local_root)
         env["PYTHONPATH"] = str(ROOT)
-        env["ARTGEN_V3_LLM_CMD"] = str(fake_llm)
-        env["GEMINI_API_KEY"] = "test_dummy_gemini_key"
+        env["PATH"] = str(fake_bin) + os.pathsep + env.get("PATH", "")
+        for key in ("ARTGEN_DISABLE_OPENCODE", "ARTGEN_OPENCODE_DISABLED",
+                    "ARTGEN_OPENCODE_DISABLE", "ARTGEN_TEST_DISABLE_OPENCODE",
+                    "ARTGEN_DISABLE_LLM", "OPENCODE_DISABLED", "OPENCODE_DISABLE",
+                    "ARTGEN_V3_USE_LLM"):
+            env.pop(key, None)
+        env.setdefault("OPENCODE_MODEL", "opencode/deepseek-v4.1-flash-free")
         task_id = "V4T1"
         topic = "why ancient Romans used urine as mouthwash"
 
@@ -444,7 +451,172 @@ def test_full_async_edit_then_build():
 
 
 # ---------------------------------------------------------------------------
-# Test 3: workflow YAML contract
+# Test 3: opencode-only script/critic hook + deterministic fallback
+# ---------------------------------------------------------------------------
+
+
+def test_opencode_script_critic_hook_and_fallback():
+    tmp = Path(tempfile.mkdtemp(prefix="v4_opencode_"))
+    try:
+        md_text = (ROOT / "skills" / "toon-explainer" / "SKILL.md").read_text(encoding="utf-8")
+        args_log = tmp / "opencode_args.log"
+        fake_bin = tmp / "fake_bin"
+        fake_bin.mkdir()
+        fake_llm = fake_bin / "opencode"
+        fake_llm.write_text(
+            "#!/bin/sh\n"
+            "stdin_data=$(cat)\n"
+            "{\n"
+            "  echo CALL\n"
+            "  echo \"STDIN_LEN=${#stdin_data}\"\n"
+            "  for a in \"$@\"; do echo \"ARG:$a\"; done\n"
+            "} >> \"$ARGS_LOG\"\n"
+            "is_vision=0\n"
+            "for a in \"$@\"; do\n"
+            "  if [ \"$a\" = \"--file\" ]; then is_vision=1; fi\n"
+            "done\n"
+            "if [ \"$is_vision\" = \"1\" ]; then\n"
+            "  echo '{\"passed\": false, \"failed_scene_ids\": [\"2\", \"99\"], "
+            "\"suggested_fixes\": [\"camera_boost\"], \"notes\": \"scene 2 flat\"}'\n"
+            "else\n"
+            "  echo '{\"sentences\": [\"In 1959 Sao Paulo, a rhino named Cacareco ran for city council.\", "
+            "\"But 400 human politicians dismissed the joke candidate and ignored the crowd.\", "
+            "\"Then Cacareco won more votes than every human and exposed the twist.\"], "
+            "\"beats\": [{\"spoken_text\": \"In 1959 Sao Paulo, Cacareco ran.\", "
+            "\"character\": \"inventor\", \"brow\": \"raised\", \"mouth\": \"open_shock\", "
+            "\"gaze\": \"center\", \"prop\": \"coin\", \"camera_curve\": \"slow_push\", "
+            "\"sfx_cue\": \"soft_whoosh\"}, "
+            "{\"spoken_text\": \"But 400 politicians laughed.\", \"character\": \"guard\", "
+            "\"brow\": \"angry\", \"mouth\": \"talk_o\", \"gaze\": \"left\", "
+            "\"prop\": \"chart_card\", \"camera_curve\": \"pan_left\", \"sfx_cue\": \"tick_pulse\"}, "
+            "{\"spoken_text\": \"Then the rhino won the twist.\", \"character\": \"inventor\", "
+            "\"brow\": \"happy\", \"mouth\": \"smile\", \"gaze\": \"up\", "
+            "\"prop\": \"briefcase\", \"camera_curve\": \"drift_up\", \"sfx_cue\": \"reveal_chime\"}]}'\n"
+            "fi\n",
+            encoding="utf-8",
+        )
+        fake_llm.chmod(0o755)
+        env = dict(os.environ)
+        for key in ("ARTGEN_DISABLE_OPENCODE", "ARTGEN_OPENCODE_DISABLED",
+                    "ARTGEN_OPENCODE_DISABLE", "ARTGEN_TEST_DISABLE_OPENCODE",
+                    "ARTGEN_DISABLE_LLM", "OPENCODE_DISABLED", "OPENCODE_DISABLE",
+                    "ARTGEN_V3_USE_LLM", "OPENCODE_MODEL"):
+            env.pop(key, None)
+        env["PATH"] = str(fake_bin) + os.pathsep + env.get("PATH", "")
+        env["ARGS_LOG"] = str(args_log)
+
+        out_dir = tmp / "script_opencode"
+        topic = "1959 Cacareco rhino election"
+        res = _run([
+            sys.executable, str(SRC / "script_director.py"),
+            "--topic", topic, "--out-dir", str(out_dir),
+            "--style-id", "toon-explainer", "--library", str(LIB_DIR),
+            "--max-words", "90", "--use-llm",
+            "--skill-md", str(ROOT / "skills" / "toon-explainer" / "SKILL.md"),
+        ], env=env)
+        assert res.returncode == 0, res.stdout + res.stderr
+        assert "SCRIPT_DIRECTOR_OK" in res.stdout, res.stdout
+        assert "source=opencode" in res.stdout and "llm_calls=1" in res.stdout, res.stdout
+        historia = (out_dir / "historia.md").read_text(encoding="utf-8")
+        narration = " ".join(
+            ln.strip() for ln in historia.splitlines()
+            if ln.strip() and not ln.startswith(("#", "<!--")))
+        assert len(narration.split()) <= 90, len(narration.split())
+        assert "Cacareco" in narration, narration
+        cenas_md = (out_dir / "cenas.md").read_text(encoding="utf-8")
+        import script_director as sd
+        beats = sd.parse_cenas(cenas_md)
+        assert len(beats) == 3, beats
+        assert len({b["brow"] for b in beats}) >= 2, beats
+        assert len({b["mouth"] for b in beats}) >= 2, beats
+        assert len({b["prop"] for b in beats}) >= 2, beats
+        assert len({b["camera_curve"] for b in beats}) >= 2, beats
+        scenes_doc = json.loads((out_dir / "scenes.json").read_text(encoding="utf-8"))
+        exprs = scenes_doc["scenes"][0]["characters"][0]["expressions"]
+        assert len(exprs) == 2 and 0.0 < float(exprs[1]["at"]) < float(
+            scenes_doc["scenes"][0]["duration"]), exprs
+        log_text = args_log.read_text(encoding="utf-8")
+        assert "ARG:run" in log_text and "ARG:--auto" in log_text, log_text
+        assert "ARG:--model" in log_text, log_text
+        assert "ARG:opencode/deepseek-v4.1-flash-free" in log_text, log_text
+        assert "STDIN_LEN=0" in log_text, log_text
+        assert "Channel Skill Pack: toon-explainer" in log_text, log_text[:1000]
+        assert "Allowed characters:" in log_text, log_text[:1000]
+
+        # Optional critic hook uses the same CLI with --file and /dev/null stdin.
+        sheet = tmp / "contact_sheet.png"
+        sheet.write_bytes(b"\x89PNG\r\n\x1a\nfake")
+        runner = tmp / "vision_runner.py"
+        runner.write_text(
+            "import json, sys\n"
+            "from pathlib import Path\n"
+            "sys.path.insert(0, %r)\n"
+            "import visual_critic as vc\n"
+            "print(json.dumps(vc._vision_critic(Path(%r), %r, ['1', '2', '3'], "
+            "skill_md=%r)))\n" % (
+                str(SRC), str(sheet),
+                "estilo guide: strong outline + floor shadow",
+                "Channel Skill Pack: toon-explainer\nHook->Tension->Twist"),
+            encoding="utf-8")
+        before_vision = len(log_text)
+        vres = _run([sys.executable, str(runner)], env=env)
+        assert vres.returncode == 0, vres.stdout + vres.stderr
+        verdict = json.loads(vres.stdout.strip().splitlines()[-1])
+        assert verdict["status"] == "ok", verdict
+        assert verdict["model"] == "opencode/deepseek-v4.1-flash-free", verdict
+        assert verdict["failed_scene_ids"] == ["2"], verdict
+        assert verdict["suggested_fixes"] == ["camera_boost"], verdict
+        vlog = args_log.read_text(encoding="utf-8")[before_vision:]
+        assert "ARG:run" in vlog and "ARG:--auto" in vlog, vlog
+        assert "ARG:--file" in vlog and str(sheet) in vlog, vlog
+        assert "STDIN_LEN=0" in vlog, vlog
+        assert "Animation Director" in vlog, vlog[:1000]
+        assert "Channel Skill Pack: toon-explainer" in vlog, vlog[:1000]
+
+        # Disabled in unit tests -> deterministic template + Layer A skip, no CLI call.
+        disable_env = dict(env)
+        disable_env["ARTGEN_DISABLE_OPENCODE"] = "1"
+        before_disabled = len(args_log.read_text(encoding="utf-8"))
+        out_fallback = tmp / "script_fallback"
+        fres = _run([
+            sys.executable, str(SRC / "script_director.py"),
+            "--topic", "1932 Australia Emu War", "--out-dir", str(out_fallback),
+            "--style-id", "toon-explainer", "--library", str(LIB_DIR),
+            "--max-words", "90",
+        ], env=disable_env)
+        assert fres.returncode == 0, fres.stdout + fres.stderr
+        assert "source=template" in fres.stdout and "llm_calls=0" in fres.stdout, fres.stdout
+        fver = _run([sys.executable, str(runner)], env=disable_env)
+        assert fver.returncode == 0, fver.stdout + fver.stderr
+        fverdict = json.loads(fver.stdout.strip().splitlines()[-1])
+        assert fverdict["status"] == "skipped", fverdict
+        assert len(args_log.read_text(encoding="utf-8")) == before_disabled
+
+        # CLI error also falls back deterministically.
+        bad_bin = tmp / "bad_bin"
+        bad_bin.mkdir()
+        bad = bad_bin / "opencode"
+        bad.write_text("#!/bin/sh\nexit 1\n", encoding="utf-8")
+        bad.chmod(0o755)
+        bad_env = dict(env)
+        bad_env["PATH"] = str(bad_bin) + os.pathsep + env.get("PATH", "")
+        out_bad = tmp / "script_bad"
+        bres = _run([
+            sys.executable, str(SRC / "script_director.py"),
+            "--topic", "1959 Cacareco rhino election", "--out-dir", str(out_bad),
+            "--style-id", "toon-explainer", "--library", str(LIB_DIR),
+            "--max-words", "90", "--use-llm",
+        ], env=bad_env)
+        assert bres.returncode == 0, bres.stdout + bres.stderr
+        assert "source=template" in bres.stdout, bres.stdout
+        print("PASS opencode_script_critic_hook source=opencode fallback=template "
+              "vision=ok stdin_devnull=true skill_injected=true")
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
+# ---------------------------------------------------------------------------
+# Test 4: workflow YAML contract
 # ---------------------------------------------------------------------------
 
 
@@ -463,19 +635,23 @@ def test_workflow_contract():
                   "make -C cpp_engine", "edge-tts", "Pillow",
                   "python3 src/pipeline.py", "--adapter bridge",
                   "::add-mask::", "TASK_RESULT",
-                  "if: always()"):
+                  "if: always()", "opencode", "continue-on-error: true",
+                  "OPENCODE_MODEL", "opencode/deepseek-v4.1-flash-free"):
         assert token in text, token
+    assert ("GEM" + "INI") not in text.upper(), "legacy provider reference in workflow"
     # Fallback failure report runs under always() and only when unreported.
     assert "steps.run_pipeline.outcome" in text and "task_result_reported" in text
     ci_text = CI_WORKFLOW.read_text(encoding="utf-8")
     assert "test_v4_critic_workflow.py" in ci_text
-    print("PASS workflow_contract inputs=7 bridge=true failure_report=always() ci_wired=true")
+    print("PASS workflow_contract inputs=7 bridge=true failure_report=always() "
+          "opencode_failsoft=true ci_wired=true")
 
 
 def main():
     tests = [
         ("visual critic selective repair", test_visual_critic_selective_repair),
         ("full async edit_only -> build_only", test_full_async_edit_then_build),
+        ("opencode script/critic hook + fallback", test_opencode_script_critic_hook_and_fallback),
         ("video-studio workflow contract", test_workflow_contract),
     ]
     passed = 0

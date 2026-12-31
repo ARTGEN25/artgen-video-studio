@@ -6,8 +6,8 @@
   (`.github/workflows/ci.yml`) and the 7-input runner workflow
   (`.github/workflows/video-studio.yml`: `task_id`, `topic`, `format`,
   `raw_folder`, `stage`, `resume_ckpt`, `auto_approve`).
-- **Phase V5 COMPLETE** — reusable Channel Skill Packs + compact Gemini/
-  opencode LLM & Vision integration (`V0 → V5 100% COMPLETE`):
+- **Phase V5 COMPLETE** — reusable Channel Skill Packs + compact opencode-only
+  CLI script & Vision integration (`V0 → V5 100% COMPLETE`):
   - `src/skill_pack.py` + `skills/toon-explainer/{skill.json,SKILL.md}`:
     one reusable pack per channel bundling `style_id` + `style.json` (locked
     10-key palette/stroke/shading/camera), library manifest summary (exact
@@ -26,19 +26,24 @@
     out before speech/telemetry; loads the Channel Skill Pack at the start of
     `edit_only`/`all` (bundled `skills/<channel_id>` or adapter restore, with
     `discovery_steps=0`), skips style extraction entirely, passes compact
-    `SKILL.md` to script + critic, auto-enables Gemini/opencode script + Vision
-    critic when `GEMINI_API_KEY` is set (respects `--no-vision`/quota, falls
-    back to deterministic/Layer A), and records `channel_id` + `skill_pack` in
-    telemetry and `TASK_RESULT`; the 7 workflow inputs stay unchanged.
+    `SKILL.md` to script + critic, auto-enables opencode script + Vision
+    critic when the `opencode` CLI is on PATH and not disabled (respects
+    `--no-vision`/quota, falls back to deterministic/Layer A), and records
+    `channel_id`, `skill_pack` and `script_source` in telemetry and
+    `TASK_RESULT`; the 7 workflow inputs stay unchanged.
   - `src/script_director.py`: `--skill-md` injects the compact skill digest
     into a token-capped prompt (`SKILL_PROMPT_CHAR_BUDGET=4200`,
-    `LLM_PROMPT_CHAR_BUDGET=7000`), supports real Gemini REST / opencode CLI
-    story + `cenas.md` generation with validated library beats and graceful
-    deterministic fallback.
+    `LLM_PROMPT_CHAR_BUDGET=7000`); `opencode run --auto --model
+    ${OPENCODE_MODEL:-opencode/deepseek-v4.1-flash-free}` with `</dev/null`
+    and a bounded timeout generates `historia.md` + `cenas.md` with validated
+    varied library beats, props, camera curves and expression bounce, with
+    graceful deterministic fallback on missing/disabled/error CLI calls.
   - `src/visual_critic.py`: `--skill-md` adds a compact skill digest to the
     Animation Director prompt (`VISION_PROMPT_CHAR_BUDGET=7500`) alongside
-    `contact_sheet.png` + `estilo.md`, max 2 repair rounds, Layer A fallback
-    whenever Vision is unavailable.
+    `contact_sheet.png` + `estilo.md`; optional Layer B opencode CLI review
+    (`--vision`, `--file contact_sheet.png`, `</dev/null`, bounded timeout),
+    max 2 repair rounds, Layer A fallback whenever opencode is unavailable or
+    disabled.
   - `tests/test_v5_channel_skills.py`: skill pack build/validate + `SKILL.md`
     budget + adapter tar round-trip + learnings/prompt checks, `[CHANNEL:]`
     tag parsing, and two-topic E2E (`1959 Cacareco rhino election`,
@@ -52,8 +57,9 @@
     grid (mid-scene keyframe + zoomed character crop per scene_id) from
     rendered scene segments or draft MP4 + `scenes.json`; Layer A
     deterministic pixel checks ($0: flat/blank RGB variance, start/mid/end
-    motion MAD, locked-palette distance) plus optional Layer B Gemini Vision
-    Animation Director (`GEMINI_API_KEY` + `--vision`, skipped offline/CI);
+    motion MAD, locked-palette distance) plus optional Layer B opencode CLI
+    Animation Director (`--vision` + `opencode`, skipped offline/CI when
+    unavailable or disabled);
     `critic_report.json` (`passed`, `rounds_used <= 2`, `failed_scene_ids`,
     `suggested_fixes`); bounded max-2-round repair applies expression/camera
     boost or fallback preset and calls `render_pipeline.py --scene-id <bad>`
@@ -75,9 +81,11 @@
     (`gpu_route=cpp_procedural`, `cache_hits`, `rounds_used`).
   - `.github/workflows/video-studio.yml`: preserves the exact 7 dispatch
     inputs, compiles `cpp_engine`, installs runtime Python deps (`edge-tts`,
-    `Pillow`), masks tokens/URLs, calls `src/pipeline.py --adapter bridge`,
-    and reports an honest failure `TASK_RESULT` under `if: always()` when a
-    step crashes before the pipeline can report.
+    `Pillow`), attempts a fail-soft `opencode` CLI install, passes optional
+    `OPENCODE_MODEL` (default `opencode/deepseek-v4.1-flash-free`), masks
+    tokens/URLs, calls `src/pipeline.py --adapter bridge`, and reports an
+    honest failure `TASK_RESULT` under `if: always()` when a step crashes
+    before the pipeline can report.
   - `tests/test_v4_critic_workflow.py`: selective critic repair proof
     (corrupt scene 2 replaced, scenes 1/3 hash+mtime untouched, passed in
     <=2 rounds), full async edit_only -> edit `cenas.md` -> build_only E2E
@@ -91,7 +99,7 @@
     table `cenas.md` (`1.2s–3.0s`: beat_id | time_start | time_end |
     spoken_text | character | brow | mouth | gaze | prop | camera_curve |
     sfx_cue), strict `validate_against_library` against
-    `library/<style>/manifest.json`, optional opencode/gemini LLM hook, and
+    `library/<style>/manifest.json`, optional opencode-only LLM hook, and
     zero-LLM `--parse-cenas` round-trip back into `scenes.json`.
   - `src/audio_aligner.py`: Path A edge-tts `--rate +14%`; Path B
     `--voice-file` upload; dead-pause trimming (>0.12s) via pure-Python WAV

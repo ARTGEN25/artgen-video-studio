@@ -63,7 +63,7 @@ def _safe_task(value: Any) -> str:
 
 def _scrub(text: Any) -> str:
     out = str(text if text is not None else "")
-    for key in ("APPS_SCRIPT_TOKEN", "APPS_SCRIPT_URL", "GEMINI_API_KEY"):
+    for key in ("APPS_SCRIPT_TOKEN", "APPS_SCRIPT_URL"):
         secret = os.environ.get(key, "").strip()
         if secret:
             out = out.replace(secret, "<masked>")
@@ -351,16 +351,18 @@ def _prepare_assets(adapter, base: Dict[str, Any], task_id: str, topic: str,
         "--channel", str(skill_info["channel_id"]),
         "--skill-md", str(skill_md),
     ]
-    use_llm = bool(
-        os.environ.get("GEMINI_API_KEY", "").strip() or
-        os.environ.get("ARTGEN_V3_LLM_CMD", "").strip() or
-        _parse_bool(os.environ.get("ARTGEN_V3_USE_LLM")) or
-        shutil.which("opencode") or shutil.which("gemini"))
+    use_llm = script_director.opencode_available()
     if use_llm:
         cmd.append("--use-llm")
     script_res = run.cmd(cmd)
-    if "SCRIPT_DIRECTOR_OK" not in (script_res.stdout or ""):
+    script_out = script_res.stdout or ""
+    if "SCRIPT_DIRECTOR_OK" not in script_out:
         raise RuntimeError("script_director did not report success")
+    src_match = re.search(r"source=(\S+)", script_out)
+    llm_match = re.search(r"llm_calls=(\d+)", script_out)
+    script_source = src_match.group(1) if src_match else "template"
+    llm_calls = int(llm_match.group(1)) if llm_match else 0
+    run.log("SCRIPT_SOURCE source=%s llm_calls=%d" % (script_source, llm_calls))
     for name in ("historia.md", "cenas.md"):
         src = script_dir / name
         if not src.is_file():
@@ -431,6 +433,7 @@ def _prepare_assets(adapter, base: Dict[str, Any], task_id: str, topic: str,
         "task_id": task_id, "topic": topic, "format": fmt,
         "style_id": effective_style, "channel_id": skill_info["channel_id"],
         "skill_pack": skill_info, "fps": DEFAULT_FPS,
+        "script_source": script_source, "llm_calls": llm_calls,
         "audio_duration_sec": round(audio_duration, 4),
         "audio_mode": audio_mode, "words_count": int(align_report.get("words", 0)),
         "scene_count": len(scenes),
@@ -453,6 +456,8 @@ def _prepare_assets(adapter, base: Dict[str, Any], task_id: str, topic: str,
         "audio_mode": audio_mode,
         "words_count": int(align_report.get("words", 0)),
         "scene_count": len(scenes),
+        "script_source": script_source,
+        "llm_calls": llm_calls,
     }
 
 
@@ -652,7 +657,7 @@ def _run_edit(args, adapter, base: Dict[str, Any], task_id: str, safe: str,
         adapter, base, task_id, args.topic, args.format, args.style_id,
         args.raw_folder, work_dir, run, emit_stages=True,
         channel_id=getattr(args, "channel_id", DEFAULT_CHANNEL_ID))
-    use_vision = bool(os.environ.get("GEMINI_API_KEY", "").strip() and
+    use_vision = bool(script_director.opencode_available() and
                       not _parse_bool(getattr(args, "no_vision", False)))
     if use_vision:
         try:
@@ -686,6 +691,8 @@ def _run_edit(args, adapter, base: Dict[str, Any], task_id: str, safe: str,
         "audio_duration_sec": round(assets["audio_duration_sec"], 4),
         "critic_passed": bool(draft["critic_report"].get("passed")),
         "rounds_used": int(draft["critic_report"].get("rounds_used", 0)),
+        "script_source": assets.get("script_source", "template"),
+        "llm_calls": int(assets.get("llm_calls", 0)),
     }
     _write_checkpoint(work_dir, ckpt_path, assets, draft["critic_report"],
                       draft["contact_sheet"], meta)
@@ -708,6 +715,8 @@ def _run_edit(args, adapter, base: Dict[str, Any], task_id: str, safe: str,
         "elapsed_edit_sec": elapsed,
         "channel_id": assets["channel_id"],
         "skill_pack": assets["skill_info"],
+        "script_source": assets.get("script_source", "template"),
+        "llm_calls": int(assets.get("llm_calls", 0)),
         "critic_passed": bool(draft["critic_report"].get("passed")),
         "rounds_used": int(draft["critic_report"].get("rounds_used", 0)),
         "failed_scene_ids": draft["critic_report"].get("failed_scene_ids", []),
@@ -796,6 +805,7 @@ def _load_restored_assets(args, work_dir: Path, restored: Path,
         audio_meta = json.loads((work_dir / "audio_meta.json").read_text(encoding="utf-8"))
     audio_dur = float(audio_meta.get("audio_duration_sec") or
                       aa.wav_duration_sec(work_dir / "final_audio.wav"))
+    script_source = str(audio_meta.get("script_source") or "template")
     snapped = aa.snap_scenes_to_words(scenes_doc, words_doc, audio_dur)
     (work_dir / "scenes.json").write_text(json.dumps(snapped, indent=2) + "\n", encoding="utf-8")
     present = [n for n in ("historia.md", "cenas.md", "final_audio.wav", "captions.ass",
@@ -807,6 +817,7 @@ def _load_restored_assets(args, work_dir: Path, restored: Path,
         "format": args.format, "style_id": skill_info["style_id"],
         "channel_id": skill_info["channel_id"], "skill_pack": skill_info,
         "fps": DEFAULT_FPS,
+        "script_source": script_source,
         "audio_duration_sec": round(audio_dur, 4),
         "words_count": len(words_doc) if isinstance(words_doc, list) else len(words_doc.get("words", [])),
         "scene_count": len(snapped.get("scenes", [])),
@@ -829,6 +840,7 @@ def _load_restored_assets(args, work_dir: Path, restored: Path,
         "audio_mode": "checkpoint",
         "words_count": meta["words_count"],
         "scene_count": meta["scene_count"],
+        "script_source": script_source,
         "llm_calls": llm_calls,
         "cache_hits": len(present),
         "cache_hit_assets": present,
@@ -860,7 +872,7 @@ def _run_build(args, adapter, base: Dict[str, Any], task_id: str, safe: str,
         fresh["cache_hits"] = 0
         fresh["cache_hit_assets"] = []
         assets = fresh
-    use_vision = bool(os.environ.get("GEMINI_API_KEY", "").strip() and
+    use_vision = bool(script_director.opencode_available() and
                       not _parse_bool(getattr(args, "no_vision", False)))
     if use_vision:
         try:
@@ -912,6 +924,7 @@ def _run_build(args, adapter, base: Dict[str, Any], task_id: str, safe: str,
         "audio_duration_sec": round(assets["audio_duration_sec"], 4),
         "scene_count": assets["scene_count"],
         "streams": streams,
+        "script_source": assets.get("script_source", "template"),
         "llm_calls": int(assets.get("llm_calls", 0)),
         "elapsed_build_sec": elapsed,
     }
@@ -945,9 +958,11 @@ def _run_build(args, adapter, base: Dict[str, Any], task_id: str, safe: str,
         "video_url": final_url,
         "ckpt_name": args.resume_ckpt or "",
         "streams": streams,
+        "script_source": assets.get("script_source", "template"),
         "telemetry": {
             "audio_duration_sec": round(assets["audio_duration_sec"], 3),
             "scene_count": assets["scene_count"],
+            "script_source": assets.get("script_source", "template"),
             "llm_calls": int(assets.get("llm_calls", 0)),
             "elapsed_build_sec": elapsed,
             "contact_sheet": str(final["contact_sheet"]),
@@ -985,6 +1000,7 @@ def _run_build(args, adapter, base: Dict[str, Any], task_id: str, safe: str,
         "critic_passed": bool(final["critic_report"].get("passed")),
         "audio_duration_sec": round(assets["audio_duration_sec"], 4),
         "scene_count": assets["scene_count"],
+        "script_source": assets.get("script_source", "template"),
         "llm_calls": int(assets.get("llm_calls", 0)),
         "streams": streams,
         "final": str(final["video"]),
@@ -1116,6 +1132,8 @@ def run_pipeline(args: argparse.Namespace) -> Dict[str, Any]:
                 "critic_passed": edit["telemetry"]["critic_passed"],
                 "audio_duration_sec": round(edit["assets"]["audio_duration_sec"], 4),
                 "scene_count": edit["assets"]["scene_count"],
+                "script_source": edit["assets"].get("script_source", "template"),
+                "llm_calls": int(edit["assets"].get("llm_calls", 0)),
                 "elapsed_sec": edit["elapsed_sec"],
             }
             return out

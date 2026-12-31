@@ -57,7 +57,7 @@ jobs:
     env:
       APPS_SCRIPT_URL: ${{ secrets.APPS_SCRIPT_URL }}
       APPS_SCRIPT_TOKEN: ${{ secrets.APPS_SCRIPT_TOKEN }}
-      GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+      OPENCODE_MODEL: ${{ vars.OPENCODE_MODEL || 'opencode/deepseek-v4.1-flash-free' }}
       RUN_ID: ${{ github.run_id }}
       TASK_ID: ${{ inputs.task_id }}
       TOPIC: ${{ inputs.topic }}
@@ -79,11 +79,34 @@ jobs:
         if: always()
         run: |
           set -euo pipefail
-          for value in "${APPS_SCRIPT_URL:-}" "${APPS_SCRIPT_TOKEN:-}" "${GEMINI_API_KEY:-}"; do
+          for value in "${APPS_SCRIPT_URL:-}" "${APPS_SCRIPT_TOKEN:-}"; do
             if [ -n "$value" ]; then
               echo "::add-mask::${value}"
             fi
           done
+
+      - name: Install opencode CLI (fail-soft)
+        continue-on-error: true
+        run: |
+          set -uo pipefail
+          if command -v opencode >/dev/null 2>&1; then
+            opencode --version || true
+            exit 0
+          fi
+          echo "opencode CLI not found; attempting fail-soft install..."
+          curl -fsSL https://opencode.ai/install | bash || true
+          if [ -x "$HOME/.opencode/bin/opencode" ]; then
+            export PATH="$HOME/.opencode/bin:$PATH"
+            echo "$HOME/.opencode/bin" >> "$GITHUB_PATH"
+          fi
+          if ! command -v opencode >/dev/null 2>&1 && command -v npm >/dev/null 2>&1; then
+            npm install -g opencode-ai || true
+          fi
+          if command -v opencode >/dev/null 2>&1; then
+            opencode --version || true
+          else
+            echo "opencode CLI unavailable; deterministic script + Layer A critic fallback will run"
+          fi
 
       - name: Ensure toolchain
         run: |

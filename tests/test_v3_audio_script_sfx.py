@@ -137,12 +137,8 @@ def test_script_director_and_parse_cenas():
     tmp = Path(tempfile.mkdtemp(prefix="v3_script_"))
     try:
         marker = tmp / "llm_was_called.marker"
-        fake_llm = tmp / "fake_llm.sh"
-        fake_llm.write_text(
-            "#!/bin/sh\ntouch '%s'\necho '{}'\n" % marker, encoding="utf-8")
-        fake_llm.chmod(0o755)
         env = dict(os.environ)
-        env["ARTGEN_V3_LLM_CMD"] = str(fake_llm)
+        env["ARTGEN_DISABLE_OPENCODE"] = "1"  # deterministic fallback test
 
         out_dir = tmp / "script"
         topic = "how octopuses edit their own RNA"

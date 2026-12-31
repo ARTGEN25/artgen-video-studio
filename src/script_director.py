@@ -14,9 +14,10 @@ pack with zero LLM tokens by default:
                   against library/<style>/manifest.json.
 
 Operator edits to cenas.md round-trip directly into scenes.json with
-``--parse-cenas`` and zero LLM calls.  An optional LLM hook (``--use-llm`` or
-ARTGEN_V3_USE_LLM=1) can call a configured opencode/gemini CLI; deterministic
-template generation is always the safe fallback.
+``--parse-cenas`` and zero LLM calls.  The optional AI hook calls the
+``opencode`` CLI only (``opencode run --auto --model ...``) when available on
+PATH and not disabled for unit tests; deterministic template generation is
+always the safe fallback.
 """
 
 from __future__ import annotations
@@ -25,11 +26,9 @@ import argparse
 import json
 import os
 import re
-import shlex
 import shutil
 import subprocess
 import sys
-import urllib.request
 from pathlib import Path
 from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple
 
@@ -43,7 +42,19 @@ DEFAULT_STYLE_ID = "toon-explainer"
 DEFAULT_MAX_WORDS = 90
 SKILL_PROMPT_CHAR_BUDGET = 4200
 LLM_PROMPT_CHAR_BUDGET = 7000
-SCRIPT_MODEL_DEFAULT = "gemini-2.5-flash"
+OPENCODE_MODEL_DEFAULT = "opencode/deepseek-v4.1-flash-free"
+OPENCODE_TIMEOUT_DEFAULT = 90
+OPENCODE_TIMEOUT_MIN = 5
+OPENCODE_TIMEOUT_MAX = 180
+OPENCODE_DISABLE_ENV_KEYS = (
+    "ARTGEN_DISABLE_OPENCODE",
+    "ARTGEN_OPENCODE_DISABLED",
+    "ARTGEN_OPENCODE_DISABLE",
+    "ARTGEN_TEST_DISABLE_OPENCODE",
+    "ARTGEN_DISABLE_LLM",
+    "OPENCODE_DISABLED",
+    "OPENCODE_DISABLE",
+)
 
 CENAS_COLUMNS: Tuple[str, ...] = (
     "beat_id",
@@ -356,6 +367,93 @@ def build_llm_prompt(topic: str, max_words: int, skill_md: str = "",
     return prompt
 
 
+def _env_truthy(name: str) -> bool:
+    return str(os.environ.get(name, "")).strip().lower() in ("1", "true", "yes", "on")
+
+
+def opencode_disabled() -> bool:
+    """True when unit tests / operators explicitly disable the CLI hook."""
+    if any(_env_truthy(name) for name in OPENCODE_DISABLE_ENV_KEYS):
+        return True
+    raw = str(os.environ.get("ARTGEN_V3_USE_LLM", "")).strip().lower()
+    return raw in ("0", "false", "no", "off")
+
+
+def opencode_bin() -> Optional[str]:
+    if opencode_disabled():
+        return None
+    tool = shutil.which("opencode")
+    return str(tool) if tool else None
+
+
+def opencode_available() -> bool:
+    return opencode_bin() is not None
+
+
+def opencode_model() -> str:
+    return os.environ.get("OPENCODE_MODEL", "").strip() or OPENCODE_MODEL_DEFAULT
+
+
+def opencode_timeout() -> int:
+    raw = os.environ.get("ARTGEN_OPENCODE_TIMEOUT", "").strip()
+    if not raw:
+        return OPENCODE_TIMEOUT_DEFAULT
+    try:
+        value = int(float(raw))
+    except (TypeError, ValueError):
+        return OPENCODE_TIMEOUT_DEFAULT
+    return max(OPENCODE_TIMEOUT_MIN, min(OPENCODE_TIMEOUT_MAX, value))
+
+
+def run_opencode(prompt: str, file_path: Optional[str | Path] = None,
+                 model: Optional[str] = None,
+                 timeout: Optional[int] = None) -> Optional[str]:
+    """Call opencode CLI only, with stdin=/dev/null and a bounded timeout."""
+    tool = opencode_bin()
+    if not tool:
+        return None
+    cmd = [tool, "run", "--auto", "--model", model or opencode_model()]
+    if file_path is not None:
+        cmd += ["--file", str(file_path)]
+    cmd.append(prompt)
+    try:
+        res = subprocess.run(
+            cmd, stdin=subprocess.DEVNULL, capture_output=True, text=True,
+            timeout=timeout or opencode_timeout())
+    except Exception:  # noqa: BLE001 - missing/offline/timeout -> fallback
+        return None
+    if res.returncode != 0:
+        return None
+    text = (res.stdout or "").strip()
+    return text or None
+
+
+def _extract_json_object(text: str) -> Optional[Dict[str, Any]]:
+    raw = str(text or "").strip()
+    if not raw:
+        return None
+    candidates = [raw]
+    fence = re.search(r"```(?:json)?\s*(.*?)```", raw, re.S | re.I)
+    if fence:
+        candidates.insert(0, fence.group(1).strip())
+    decoder = json.JSONDecoder()
+    for cand in candidates:
+        try:
+            val = json.loads(cand)
+            if isinstance(val, dict):
+                return val
+        except Exception:  # noqa: BLE001 - try embedded object
+            pass
+        for match in re.finditer(r"\{", cand):
+            try:
+                val, _end = decoder.raw_decode(cand[match.start():])
+                if isinstance(val, dict):
+                    return val
+            except Exception:  # noqa: BLE001 - keep scanning
+                continue
+    return None
+
+
 def _clean_llm_beats(raw_beats: Any, manifest: Dict[str, Any],
                      max_words: int) -> Optional[List[Dict[str, Any]]]:
     if not isinstance(raw_beats, list) or not raw_beats:
@@ -363,6 +461,8 @@ def _clean_llm_beats(raw_beats: Any, manifest: Dict[str, Any],
     vocab = library_vocab(manifest)
     chars, props = vocab["characters"], vocab["props"]
     brows, mouths, gazes = vocab["brows"], vocab["mouths"], vocab["gazes"]
+    curves = [c for c in CAMERA_CURVES if c != "hold"] + ["hold"]
+    cues = [c for c in SFX_CUES if c != "none"]
     lead = "inventor" if "inventor" in chars else chars[0]
     beats: List[Dict[str, Any]] = []
     cursor = 0.0
@@ -383,31 +483,57 @@ def _clean_llm_beats(raw_beats: Any, manifest: Dict[str, Any],
         cursor = end
         ch = str(item.get("character") or lead)
         if ch not in chars:
-            ch = lead
-        brow = str(item.get("brow") or "neutral")
+            ch = chars[idx % len(chars)]
+        brow = str(item.get("brow") or "")
         if brow not in brows:
-            brow = "neutral"
-        mouth = str(item.get("mouth") or "neutral")
+            brow = "raised" if (idx == 0 and "raised" in brows) else brows[(idx * 2 + 1) % len(brows)]
+        mouth = str(item.get("mouth") or "")
         if mouth not in mouths:
-            mouth = "neutral"
-        gaze = str(item.get("gaze") or "center")
+            mouth = "open_shock" if (idx == 0 and "open_shock" in mouths) else mouths[(idx * 3 + 1) % len(mouths)]
+        gaze = str(item.get("gaze") or "")
         if gaze not in gazes:
-            gaze = "center"
-        prop = str(item.get("prop") or "none")
+            gaze = gazes[idx % len(gazes)]
+        prop = str(item.get("prop") or "")
         if prop not in props and prop != "none":
-            prop = "none"
-        curve = str(item.get("camera_curve") or "hold")
+            prop = "none" if idx % 4 == 3 else props[idx % len(props)]
+        if not prop:
+            prop = "none" if idx % 4 == 3 else props[idx % len(props)]
+        curve = str(item.get("camera_curve") or "")
         if curve not in CAMERA_CURVES:
-            curve = "hold"
-        cue = str(item.get("sfx_cue") or "none")
+            curve = curves[idx % len(curves)]
+        cue = str(item.get("sfx_cue") or "")
         if cue not in SFX_CUES:
-            cue = "none"
+            cue = "none" if idx % 3 == 0 else cues[idx % len(cues)]
         beats.append({
             "beat_id": f"b{idx + 1:02d}",
             "time_start": start, "time_end": end, "spoken_text": text,
             "character": ch, "brow": brow, "mouth": mouth, "gaze": gaze,
             "prop": prop, "camera_curve": curve, "sfx_cue": cue,
         })
+    # Guarantee visible expression/prop/camera variety even if the model
+    # repeated a single value across every beat.
+    if len(beats) >= 2:
+        if len({b["brow"] for b in beats}) == 1:
+            for idx, beat in enumerate(beats):
+                if idx == 0 and "raised" in brows:
+                    beat["brow"] = "raised"
+                else:
+                    beat["brow"] = brows[(idx * 2 + 1) % len(brows)]
+        if len({b["mouth"] for b in beats}) == 1:
+            for idx, beat in enumerate(beats):
+                if idx == 0 and "open_shock" in mouths:
+                    beat["mouth"] = "open_shock"
+                else:
+                    beat["mouth"] = mouths[(idx * 3 + 1) % len(mouths)]
+        if len({b["gaze"] for b in beats}) == 1 and len(gazes) > 1:
+            for idx, beat in enumerate(beats):
+                beat["gaze"] = gazes[idx % len(gazes)]
+        if len({b["prop"] for b in beats}) <= 1 and len(props) > 1:
+            for idx, beat in enumerate(beats):
+                beat["prop"] = props[idx % len(props)]
+        if len({b["camera_curve"] for b in beats}) <= 1 and len(curves) > 1:
+            for idx, beat in enumerate(beats):
+                beat["camera_curve"] = curves[idx % len(curves)]
     try:
         validate_against_library(beats, manifest)
     except ScriptDirectorError:
@@ -415,71 +541,27 @@ def _clean_llm_beats(raw_beats: Any, manifest: Dict[str, Any],
     return beats
 
 
-def _gemini_script_raw(prompt: str) -> Optional[str]:
-    key = os.environ.get("GEMINI_API_KEY", "").strip()
-    if not key:
-        return None
-    model = os.environ.get("ARTGEN_V5_SCRIPT_MODEL", SCRIPT_MODEL_DEFAULT).strip()
-    body = {
-        "contents": [{"parts": [{"text": prompt}]}],
-        "generationConfig": {"temperature": 0.35, "responseMimeType": "application/json"},
-    }
-    url = ("https://generativelanguage.googleapis.com/v1beta/models/"
-           "%s:generateContent?key=%s" % (model, key))
-    req = urllib.request.Request(
-        url, data=json.dumps(body).encode("utf-8"),
-        headers={"Content-Type": "application/json"}, method="POST")
-    try:
-        with urllib.request.urlopen(req, timeout=45) as resp:
-            payload = json.loads(resp.read().decode("utf-8"))
-    except Exception:  # noqa: BLE001 - rate limit/offline -> graceful fallback
-        return None
-    texts: List[str] = []
-    for cand in payload.get("candidates", []) or []:
-        for part in ((cand.get("content") or {}).get("parts") or []):
-            if "text" in part:
-                texts.append(str(part["text"]))
-    return "\n".join(texts).strip() or None
-
-
 def _maybe_llm_script(topic: str, max_words: int,
                       enabled: bool, skill_md: str = "",
                       manifest: Optional[Dict[str, Any]] = None) -> Optional[Dict[str, Any]]:
-    """Optional Gemini/opencode/gemini CLI hook. Returns None on any failure."""
+    """Optional opencode CLI hook. Returns None on any failure."""
     global LLM_CALLS
-    if not enabled:
+    if not enabled or not opencode_available():
         return None
     prompt = build_llm_prompt(topic, max_words, skill_md=skill_md, manifest=manifest)
-    custom = os.environ.get("ARTGEN_V3_LLM_CMD", "").strip()
-    source = "llm"
-    if custom:
-        cmd = shlex.split(custom)
-        use_gemini = False
-    elif os.environ.get("GEMINI_API_KEY", "").strip():
-        cmd = []
-        use_gemini = True
-        source = "gemini"
-    else:
-        tool = shutil.which("opencode") or shutil.which("gemini")
-        if not tool:
-            return None
-        cmd = [tool, "run"] if Path(tool).name == "opencode" else [tool, "-p"]
-        use_gemini = False
+    model = opencode_model()
     LLM_CALLS += 1
     try:
-        if use_gemini:
-            text = _gemini_script_raw(prompt)
-        else:
-            res = subprocess.run(cmd + [prompt], capture_output=True, text=True,
-                                 timeout=60)
-            text = res.stdout.strip() if res.returncode == 0 else None
+        text = run_opencode(prompt, model=model)
         if not text:
             return None
-        match = re.search(r"\{.*\}", text, re.S)
-        if not match:
+        data = _extract_json_object(text)
+        if not data:
             return None
-        data = json.loads(match.group(0))
-        sentences = [str(s).strip() for s in data.get("sentences", []) if str(s).strip()]
+        raw_sentences = data.get("sentences")
+        if not isinstance(raw_sentences, list):
+            return None
+        sentences = [str(s).strip() for s in raw_sentences if str(s).strip()]
         if len(sentences) < 2:
             return None
         sentences = _dedupe_sentences(sentences, max_words)
@@ -494,7 +576,8 @@ def _maybe_llm_script(topic: str, max_words: int,
             "problem": sentences[1] if len(sentences) > 1 else "",
             "twist": sentences[-1],
             "word_count": _count_words(narration),
-            "source": source,
+            "source": "opencode",
+            "model": model,
         })
         if isinstance(manifest, dict) and data.get("beats") is not None:
             beats = _clean_llm_beats(data.get("beats"), manifest, max_words)
@@ -838,15 +921,21 @@ def main(argv: Optional[list] = None) -> int:
 
         if not args.topic:
             raise ScriptDirectorError("--topic is required (or use --parse-cenas)")
-        enabled = bool(args.use_llm or os.environ.get("ARTGEN_V3_USE_LLM", "").strip()
-                       in ("1", "true", "yes"))
+        enabled = opencode_available()
         skill_md = ""
+        skill_candidates: List[Path] = []
         if args.skill_md:
             sp = Path(args.skill_md)
             if sp.is_dir():
                 sp = sp / "SKILL.md"
+            skill_candidates.append(sp)
+        if getattr(args, "channel", None):
+            skill_candidates.append(ROOT / "skills" / str(args.channel) / "SKILL.md")
+        skill_candidates.append(ROOT / "skills" / DEFAULT_STYLE_ID / "SKILL.md")
+        for sp in skill_candidates:
             if sp.is_file():
                 skill_md = sp.read_text(encoding="utf-8")
+                break
         script = _maybe_llm_script(args.topic, args.max_words, enabled,
                                    skill_md=skill_md, manifest=manifest)
         if script is None:
@@ -872,9 +961,10 @@ def main(argv: Optional[list] = None) -> int:
                 out_path.write_text(
                     json.dumps(scenes_doc, ensure_ascii=False, indent=2) + "\n",
                     encoding="utf-8")
-        print("SCRIPT_DIRECTOR_OK words=%d beats=%d scenes=%d source=%s out_dir=%s" % (
-            script["word_count"], len(beats), len(scenes_doc["scenes"]),
-            script.get("source", "template"), out_dir))
+        print("SCRIPT_DIRECTOR_OK words=%d beats=%d scenes=%d source=%s "
+              "llm_calls=%d out_dir=%s" % (
+                  script["word_count"], len(beats), len(scenes_doc["scenes"]),
+                  script.get("source", "template"), LLM_CALLS, out_dir))
         return 0
     except Exception as exc:  # noqa: BLE001 - CLI boundary
         print(f"SCRIPT_DIRECTOR_FAIL: {exc}", file=sys.stderr)
