@@ -1,0 +1,66 @@
+{
+  "id": "inventor",
+  "name": "Inventor",
+  "kind": "character",
+  "style_id": "toon-explainer",
+  "traits": {
+    "outfit": [
+      "coat",
+      "collar"
+    ],
+    "hat": "none",
+    "glasses": "round",
+    "mustache": true,
+    "hair_style": "swept",
+    "primary_color": "primary",
+    "accent_color": "accent",
+    "default_props": [
+      "magnifying_glass"
+    ],
+    "eye_leads_head": 1.0
+  },
+  "expressions": [
+    {
+      "name": "neutral",
+      "brow": "neutral",
+      "mouth": "neutral",
+      "gaze": "center"
+    },
+    {
+      "name": "happy",
+      "brow": "happy",
+      "mouth": "smile",
+      "gaze": "center"
+    },
+    {
+      "name": "curious",
+      "brow": "raised",
+      "mouth": "smirk",
+      "gaze": "right"
+    },
+    {
+      "name": "eureka",
+      "brow": "happy",
+      "mouth": "open_shock",
+      "gaze": "up"
+    },
+    {
+      "name": "shocked",
+      "brow": "raised",
+      "mouth": "open_shock",
+      "gaze": "center"
+    },
+    {
+      "name": "villain",
+      "brow": "angry",
+      "mouth": "smile",
+      "gaze": "center"
+    }
+  ],
+  "tags": [
+    "scientist",
+    "inventor",
+    "explainer",
+    "lead"
+  ]
+}

@@ -120,6 +120,10 @@ def _run_task(task: dict, env: dict) -> dict:
         "--height", str(task["height"]),
         "--fps", str(task["fps"]),
     ]
+    if task.get("style_file"):
+        cmd += ["--style", str(task["style_file"])]
+    if task.get("library_dir"):
+        cmd += ["--library", str(task["library_dir"])]
     started = time.perf_counter()
     res = subprocess.run(cmd, capture_output=True, text=True, env=env)
     elapsed = time.perf_counter() - started
@@ -209,6 +213,10 @@ def build_parser() -> argparse.ArgumentParser:
                         help="Max parallel scene tasks (0 = os.cpu_count())")
     parser.add_argument("--skip-compile", action="store_true",
                         help="Require an already-built bin/scene_render")
+    parser.add_argument("--style", default=None,
+                        help="Optional V2 style.json passed to scene_render")
+    parser.add_argument("--library", default=None,
+                        help="Optional V2 library directory passed to scene_render")
     return parser
 
 
@@ -266,6 +274,8 @@ def run(args: argparse.Namespace) -> dict:
                 "fps": args.fps,
                 "out": seg_dir / f"scene_{sid}.mp4",
                 "scenes_file": scenes_file,
+                "style_file": args.style,
+                "library_dir": args.library,
             })
 
     cpu_count = max(1, os.cpu_count() or 1)

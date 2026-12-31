@@ -1,0 +1,66 @@
+{
+  "id": "guard",
+  "name": "Guard",
+  "kind": "character",
+  "style_id": "toon-explainer",
+  "traits": {
+    "outfit": [
+      "coat",
+      "collar"
+    ],
+    "hat": "helm",
+    "glasses": "none",
+    "mustache": true,
+    "hair_style": "bald",
+    "primary_color": "secondary",
+    "accent_color": "primary",
+    "default_props": [
+      "briefcase"
+    ],
+    "eye_leads_head": 1.0
+  },
+  "expressions": [
+    {
+      "name": "neutral",
+      "brow": "neutral",
+      "mouth": "neutral",
+      "gaze": "center"
+    },
+    {
+      "name": "angry",
+      "brow": "angry",
+      "mouth": "frown",
+      "gaze": "center"
+    },
+    {
+      "name": "suspicious",
+      "brow": "suspicious",
+      "mouth": "smirk",
+      "gaze": "left"
+    },
+    {
+      "name": "worried",
+      "brow": "worried",
+      "mouth": "frown",
+      "gaze": "right"
+    },
+    {
+      "name": "villain",
+      "brow": "angry",
+      "mouth": "smile",
+      "gaze": "center"
+    },
+    {
+      "name": "happy",
+      "brow": "happy",
+      "mouth": "smile",
+      "gaze": "center"
+    }
+  ],
+  "tags": [
+    "guard",
+    "security",
+    "support",
+    "antagonist"
+  ]
+}

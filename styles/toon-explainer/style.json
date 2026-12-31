@@ -1,0 +1,52 @@
+{
+  "style_id": "toon-explainer",
+  "name": "Toon Explainer",
+  "schema_version": 2,
+  "source": "preset:toon-explainer",
+  "palette": {
+    "bg_top": "#7EC8E3",
+    "bg_bottom": "#F7D9A8",
+    "midground": "#5DA9A6",
+    "ground": "#3F6B57",
+    "primary": "#F26B4E",
+    "secondary": "#2E4057",
+    "accent": "#FFD166",
+    "skin": "#F2B48C",
+    "outline": "#1B1B24",
+    "shadow": "#24313F"
+  },
+  "stroke": {
+    "outer_stroke_px": 6.0,
+    "inner_stroke_px": 2.0,
+    "ratio": 3.0
+  },
+  "shading": {
+    "light_angle_deg": 49.0,
+    "toon_tones": 3,
+    "floor_shadow": true
+  },
+  "camera": {
+    "pan_pct_sec": 1.2,
+    "zoom_pct_sec": 3.5
+  },
+  "cuts": {
+    "hook_cut_sec": 1.2,
+    "median_cut_sec": 2.4,
+    "cuts_detected": 0,
+    "median_cut_len_sec": 2.4
+  },
+  "typography": {
+    "font_family": "DejaVu Sans",
+    "caption_case": "uppercase",
+    "max_chars_per_line": 28,
+    "caption_stroke_px": 4,
+    "caption_plate": true
+  },
+  "pacing": {
+    "target_scene_sec": 4.0,
+    "hook_sec": 1.2,
+    "words_per_sec": 2.6,
+    "bounce_pop_sec": 0.35
+  },
+  "version": 2
+}

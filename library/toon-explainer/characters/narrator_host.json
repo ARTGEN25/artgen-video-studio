@@ -1,0 +1,66 @@
+{
+  "id": "narrator_host",
+  "name": "Narrator Host",
+  "kind": "character",
+  "style_id": "toon-explainer",
+  "traits": {
+    "outfit": [
+      "vest",
+      "tie",
+      "collar"
+    ],
+    "hat": "none",
+    "glasses": "square",
+    "mustache": false,
+    "hair_style": "short",
+    "primary_color": "secondary",
+    "accent_color": "accent",
+    "default_props": [
+      "microphone"
+    ],
+    "eye_leads_head": 1.0
+  },
+  "expressions": [
+    {
+      "name": "neutral",
+      "brow": "neutral",
+      "mouth": "neutral",
+      "gaze": "center"
+    },
+    {
+      "name": "happy",
+      "brow": "happy",
+      "mouth": "smile",
+      "gaze": "center"
+    },
+    {
+      "name": "talking",
+      "brow": "neutral",
+      "mouth": "talk_a",
+      "gaze": "left"
+    },
+    {
+      "name": "excited",
+      "brow": "raised",
+      "mouth": "talk_o",
+      "gaze": "center"
+    },
+    {
+      "name": "suspicious",
+      "brow": "suspicious",
+      "mouth": "smirk",
+      "gaze": "right"
+    },
+    {
+      "name": "sad",
+      "brow": "sad",
+      "mouth": "frown",
+      "gaze": "center"
+    }
+  ],
+  "tags": [
+    "host",
+    "narrator",
+    "presenter"
+  ]
+}

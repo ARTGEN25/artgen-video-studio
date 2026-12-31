@@ -1,0 +1,20 @@
+{
+  "id": "magnifying_glass",
+  "name": "Magnifying Glass",
+  "kind": "prop",
+  "style_id": "toon-explainer",
+  "renderer": "procedural",
+  "color": "accent",
+  "accent_color": "primary",
+  "palette_keys": [
+    "accent",
+    "primary",
+    "bg_top",
+    "outline"
+  ],
+  "tags": [
+    "detective",
+    "search",
+    "tool"
+  ]
+}

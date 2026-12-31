@@ -1,0 +1,21 @@
+{
+  "id": "chart_card",
+  "name": "Chart Card",
+  "kind": "prop",
+  "style_id": "toon-explainer",
+  "renderer": "procedural",
+  "color": "primary",
+  "accent_color": "accent",
+  "palette_keys": [
+    "primary",
+    "accent",
+    "bg_top",
+    "outline"
+  ],
+  "tags": [
+    "data",
+    "chart",
+    "explainer",
+    "ui"
+  ]
+}

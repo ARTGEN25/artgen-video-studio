@@ -24,11 +24,21 @@ namespace artgen {
 struct ExpressionKey {
   float at = 0.0f;
   std::string expression = "neutral";
+  std::string brow;
+  std::string mouth;
+  std::string gaze;
 };
 
 struct SceneCharacter {
   CharacterSpec spec;
   std::vector<ExpressionKey> expressions;
+};
+
+struct SceneProp {
+  std::string name = "briefcase";
+  float x = 0.72f;
+  float y = 0.84f;
+  float scale = 1.0f;
 };
 
 struct MotionGraphic {
@@ -57,8 +67,10 @@ struct SceneSpec {
   float camera_zoom = 1.0f;
   float camera_pan_x = 0.0f;
   float camera_pan_y = 0.0f;
-  float light_angle_deg = 45.0f;
+  float light_angle_deg = 49.0f;
+  StyleSpec style;
   std::vector<SceneCharacter> characters;
+  std::vector<SceneProp> props;
   std::vector<MotionGraphic> motion_graphics;
   std::vector<ExpressionKey> expression_sequence;
 };
@@ -378,16 +390,24 @@ inline void drawMotionGraphic(Framebuffer& fb, const CameraContext& cam,
 
 inline void resolveExpression(const SceneCharacter& ch, const SceneSpec& scene,
                               float t, std::string* expression,
-                              float* bounce_pop) {
+                              float* bounce_pop, std::string* brow = nullptr,
+                              std::string* mouth = nullptr,
+                              std::string* gaze = nullptr) {
   const std::vector<ExpressionKey>& seq =
       !ch.expressions.empty() ? ch.expressions : scene.expression_sequence;
   *expression = ch.spec.expression;
+  if (brow) *brow = ch.spec.brow;
+  if (mouth) *mouth = ch.spec.mouth;
+  if (gaze) *gaze = ch.spec.gaze;
   float latest_at = -1.0f;
   bool found = false;
   for (const ExpressionKey& key : seq) {
     if (key.at <= t + 1e-5f && key.at >= latest_at) {
       latest_at = key.at;
       *expression = key.expression;
+      if (brow && !key.brow.empty()) *brow = key.brow;
+      if (mouth && !key.mouth.empty()) *mouth = key.mouth;
+      if (gaze && !key.gaze.empty()) *gaze = key.gaze;
       found = true;
     }
   }
@@ -537,14 +557,31 @@ inline void renderSceneFrame(Framebuffer& fb, const SceneSpec& scene,
     }
   }
 
+  // Standalone reusable props (scene-level props[]).
+  const float fg_scale = cam.scaleFor(kForegroundLayer);
+  for (const SceneProp& sp : scene.props) {
+    const Point anchor = cam.project(
+        Point{sp.x * static_cast<float>(width), sp.y * static_cast<float>(height)},
+        kForegroundLayer);
+    drawProceduralProp(fb, scene.palette, sp.name, anchor,
+                       fg_scale * sp.scale * 0.72f, scene.style.light_angle_deg,
+                       scene.style.outer_stroke_px * fg_scale,
+                       scene.style.inner_stroke_px * fg_scale,
+                       scene.style.floor_shadow, t);
+  }
+
   for (const SceneCharacter& ch : scene.characters) {
     std::string expression;
     float pop = 1.0f;
-    resolveExpression(ch, scene, t, &expression, &pop);
+    std::string brow, mouth, gaze;
+    resolveExpression(ch, scene, t, &expression, &pop, &brow, &mouth, &gaze);
     CharacterSpec spec = ch.spec;
     spec.expression = expression;
+    spec.brow = brow;
+    spec.mouth = mouth;
+    spec.gaze = gaze;
     drawCharacter(fb, cam, scene.palette, spec, t, expression, pop,
-                  scene.light_angle_deg);
+                  scene.light_angle_deg, &scene.style);
   }
 
   // Foreground motion graphics in front of the characters.

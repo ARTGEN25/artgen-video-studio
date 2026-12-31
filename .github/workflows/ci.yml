@@ -58,3 +58,8 @@ jobs:
         run: |
           set -euo pipefail
           python3 tests/test_v1_cpp_engine.py
+
+      - name: Run V2 style extractor and library tests
+        run: |
+          set -euo pipefail
+          python3 tests/test_v2_style_library.py

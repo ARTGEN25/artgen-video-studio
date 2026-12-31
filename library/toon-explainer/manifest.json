@@ -1,0 +1,169 @@
+{
+  "schema_version": 2,
+  "style_id": "toon-explainer",
+  "generated_by": "library_builder.py",
+  "palette": {
+    "bg_top": "#7EC8E3",
+    "bg_bottom": "#F7D9A8",
+    "midground": "#5DA9A6",
+    "ground": "#3F6B57",
+    "primary": "#F26B4E",
+    "secondary": "#2E4057",
+    "accent": "#FFD166",
+    "skin": "#F2B48C",
+    "outline": "#1B1B24",
+    "shadow": "#24313F"
+  },
+  "palette_keys": [
+    "bg_top",
+    "bg_bottom",
+    "midground",
+    "ground",
+    "primary",
+    "secondary",
+    "accent",
+    "skin",
+    "outline",
+    "shadow"
+  ],
+  "character_ids": [
+    "guard",
+    "inventor",
+    "narrator_host"
+  ],
+  "prop_ids": [
+    "briefcase",
+    "chart_card",
+    "coin",
+    "magnifying_glass"
+  ],
+  "props": [
+    {
+      "id": "briefcase",
+      "name": "Briefcase",
+      "file": "props/briefcase.json",
+      "tags": [
+        "business",
+        "handheld",
+        "object"
+      ]
+    },
+    {
+      "id": "chart_card",
+      "name": "Chart Card",
+      "file": "props/chart_card.json",
+      "tags": [
+        "data",
+        "chart",
+        "explainer",
+        "ui"
+      ]
+    },
+    {
+      "id": "coin",
+      "name": "Coin",
+      "file": "props/coin.json",
+      "tags": [
+        "money",
+        "reward",
+        "icon"
+      ]
+    },
+    {
+      "id": "magnifying_glass",
+      "name": "Magnifying Glass",
+      "file": "props/magnifying_glass.json",
+      "tags": [
+        "detective",
+        "search",
+        "tool"
+      ]
+    }
+  ],
+  "characters": [
+    {
+      "id": "guard",
+      "name": "Guard",
+      "file": "characters/guard.json",
+      "sheet": "sheets/guard_sheet.png",
+      "default_props": [
+        "briefcase"
+      ],
+      "tags": [
+        "guard",
+        "security",
+        "support",
+        "antagonist"
+      ]
+    },
+    {
+      "id": "inventor",
+      "name": "Inventor",
+      "file": "characters/inventor.json",
+      "sheet": "sheets/inventor_sheet.png",
+      "default_props": [
+        "magnifying_glass"
+      ],
+      "tags": [
+        "scientist",
+        "inventor",
+        "explainer",
+        "lead"
+      ]
+    },
+    {
+      "id": "narrator_host",
+      "name": "Narrator Host",
+      "file": "characters/narrator_host.json",
+      "sheet": "sheets/narrator_host_sheet.png",
+      "default_props": [
+        "microphone"
+      ],
+      "tags": [
+        "host",
+        "narrator",
+        "presenter"
+      ]
+    }
+  ],
+  "combos": {
+    "brow_controls": [
+      "neutral",
+      "happy",
+      "angry",
+      "raised",
+      "sad",
+      "suspicious",
+      "worried"
+    ],
+    "mouth_controls": [
+      "neutral",
+      "smile",
+      "open_shock",
+      "frown",
+      "smirk",
+      "villain_grin",
+      "talk_a",
+      "talk_o"
+    ],
+    "gaze_controls": [
+      "center",
+      "left",
+      "right",
+      "up"
+    ],
+    "brow_count": 7,
+    "mouth_count": 8,
+    "combinable_emotions": 56,
+    "villain_combo": {
+      "brow": "angry",
+      "mouth": "smile"
+    }
+  },
+  "sheets": {
+    "guard": "sheets/guard_sheet.png",
+    "inventor": "sheets/inventor_sheet.png",
+    "narrator_host": "sheets/narrator_host_sheet.png"
+  },
+  "version": 2
+}

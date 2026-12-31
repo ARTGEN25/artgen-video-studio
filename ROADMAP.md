@@ -1,11 +1,48 @@
 # Video Studio Roadmap
 
-## Current state — Phase V1 COMPLETE (procedural scene engine)
+## Current state — Phase V2 COMPLETE (style packs + reusable library)
 
 - Independent private repo `ARTGEN25/artgen-video-studio` with CI
   (`.github/workflows/ci.yml`) and the 7-input runner workflow
   (`.github/workflows/video-studio.yml`: `task_id`, `topic`, `format`,
   `raw_folder`, `stage`, `resume_ckpt`, `auto_approve`).
+- **Phase V2 COMPLETE** — Style Extractor + reusable Character & Prop Library:
+  - `src/style_extractor.py` deterministically analyses reference MP4s or
+    frame images (ffmpeg sampling at 2 fps, shot-cut delta analysis, camera
+    drift + stroke/light extraction) and writes strict `style.json` (10-key
+    locked palette matching `palette.hpp`, outer/inner stroke ratio 2.5–3.0x,
+    `light_angle_deg`, `toon_tones=3`, `floor_shadow=true`, hook/median cut
+    cadence, pan/zoom drift) plus `estilo.md` (`Cores`, `Traço`, `Luz`,
+    `Câmera`, `Cortes`). Ships the starter `styles/toon-explainer/` preset
+    (vibrant 2D Toon-on-3D Explainer palette, outer 6 px / inner 2 px,
+    light angle 49°, hook cut 1.2 s) and `save_style_pack`/`load_style_pack`
+    around the `video_styles` workspace (`02_STYLES`).
+  - `cpp_engine/include/rig.hpp` upgraded with declarative traits (`outfit`
+    coat/vest/tie/collar, `hat` bowler/cap/helm/none, `glasses`
+    round/square/none, `mustache`, `hair_style`, palette-constrained
+    `primary_color`/`accent_color`), independent face controls (`brow` 7,
+    `mouth` 8, `gaze` 4, `eye_leads_head`, 3–4 s auto-blink, bounce pop-ins,
+    villain combo = angry brow + smile mouth) and held procedural props.
+  - New `cpp_engine/include/props.hpp` (briefcase, magnifying_glass, coin,
+    chart_card, scroll, microphone rendered with active strokes/toon
+    shading/floor shadow), `cpp_engine/include/png.hpp` (dependency-free PNG
+    writer/reader), and scene-level `props[]` in `include/scene.hpp`.
+  - `cpp_engine/src/scene_render.cpp` adds `--style`, `--library`,
+    `--frame-out`, `--sheet-out` (12-cell 1600x1200 expression + 3/4
+    turnaround sheet), `--compare-ref` side-by-side comparison PNG at
+    matching scale, and `--time`; `src/render_pipeline.py` passes optional
+    `--style`/`--library` to per-scene tasks.
+  - `src/library_builder.py` + starter `library/toon-explainer/`: 3 characters
+    (`inventor`, `narrator_host`, `guard`) and 4 props (`briefcase`,
+    `magnifying_glass`, `coin`, `chart_card`) with strict palette validation
+    (`7 brows × 8 mouths = 56` combinable emotions), rendered sheet PNGs via
+    `bin/scene_render`, and deterministic tar.gz `save_library_pack`/
+    `load_library_pack` through the `video_library` workspace (`03_LIBRARY`).
+  - `tests/test_v2_style_library.py` covers extraction from synthetic
+    references (MP4 in CI), style adapter round-trip, library validation +
+    off-palette rejection, non-flat sheet and compare PNGs, library pack
+    round-trip, and a 2-scene V2 animated MP4 (`inventor` + `guard` + props +
+    villain combo) verified by ffprobe; CI runs V0 + V1 + V2 tests.
 - **Phase V1 COMPLETE** — self-contained C++17/OpenMP procedural 2D/2.5D
   cartoon engine under `cpp_engine/`:
   - `include/palette.hpp` locked 10-key cartoon palette (`bg_top`,
@@ -46,13 +83,6 @@
   (`artgen-video-studio`).
 
 ## Next milestones
-
-### V2 — `style_extractor` + `library_builder`
-- Extract reusable style packs (palette, typography, pacing, layout presets)
-  from reference assets into `styles/` and `video_styles` (`02_STYLES`).
-- Build a searchable asset library under `library/` and `video_library`
-  (`03_LIBRARY`), recording provenance and credit usage in `Style_Packs` /
-  `Asset_Library`.
 
 ### V3 — `script_director` + `audio_aligner` + `sfx_synth`
 - `script_director`: topic + style pack -> hook/body/CTA script and scene
