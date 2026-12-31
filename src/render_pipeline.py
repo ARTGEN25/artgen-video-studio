@@ -227,15 +227,16 @@ def assemble_with_media(
         raise RuntimeError(f"audio file missing or empty: {audio}")
     if captions is not None and (not captions.is_file() or captions.stat().st_size <= 0):
         raise RuntimeError(f"captions file missing or empty: {captions}")
+    if audio is None and captions is None:
+        concat_segments(segments, out_path, fps, work_dir)
+        return
+
     base_path = out_path
     temp_base = None
     if audio is not None or captions is not None:
         temp_base = work_dir / f"{out_path.stem}.base.mp4"
         concat_segments(segments, temp_base, fps, work_dir)
         base_path = temp_base
-
-    if audio is None and captions is None:
-        return
 
     out_path.parent.mkdir(parents=True, exist_ok=True)
     base_abs = base_path.resolve()
