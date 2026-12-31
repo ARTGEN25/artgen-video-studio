@@ -43,7 +43,7 @@ DEFAULT_MAX_WORDS = 90
 SKILL_PROMPT_CHAR_BUDGET = 4200
 LLM_PROMPT_CHAR_BUDGET = 7000
 OPENCODE_MODEL_DEFAULT = "opencode/deepseek-v4.1-flash-free"
-OPENCODE_TIMEOUT_DEFAULT = 90
+OPENCODE_TIMEOUT_DEFAULT = 180
 OPENCODE_TIMEOUT_MIN = 5
 OPENCODE_TIMEOUT_MAX = 180
 OPENCODE_DISABLE_ENV_KEYS = (
@@ -416,15 +416,25 @@ def run_opencode(prompt: str, file_path: Optional[str | Path] = None,
     if file_path is not None:
         cmd += ["--file", str(file_path)]
     cmd.append(prompt)
+    budget = timeout or opencode_timeout()
     try:
         res = subprocess.run(
             cmd, stdin=subprocess.DEVNULL, capture_output=True, text=True,
-            timeout=timeout or opencode_timeout())
-    except Exception:  # noqa: BLE001 - missing/offline/timeout -> fallback
+            timeout=budget)
+    except subprocess.TimeoutExpired:
+        print("OPENCODE_WARN timeout=%ss" % budget, file=sys.stderr)
+        return None
+    except Exception as exc:  # noqa: BLE001 - missing/offline/error -> fallback
+        print("OPENCODE_WARN error=%s" % type(exc).__name__, file=sys.stderr)
         return None
     if res.returncode != 0:
+        tail = " ".join((res.stderr or res.stdout or "").split())[:160]
+        print("OPENCODE_WARN rc=%d detail=%s" % (res.returncode, tail),
+              file=sys.stderr)
         return None
     text = (res.stdout or "").strip()
+    if not text:
+        print("OPENCODE_WARN empty_stdout", file=sys.stderr)
     return text or None
 
 
