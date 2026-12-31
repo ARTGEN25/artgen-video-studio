@@ -698,6 +698,7 @@ def _run_repair(scenes_path: Path, failed_ids: Sequence[str], round_index: int,
             raise CriticError("selective re-render failed for scene %s: %s" % (
                 sid, (res.stderr or res.stdout or "").strip()[:300]))
         log.append({"round": round_index + 1, "scene_id": str(sid),
+                    "segment": "scene_%s.mp4" % sid,
                     "fixes": applied.get(str(sid), []), "elapsed_sec": elapsed})
     return log
 

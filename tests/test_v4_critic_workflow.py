@@ -343,7 +343,7 @@ def test_full_async_edit_then_build():
         # Operator edits an expression inside cenas.md in the uploaded ckpt.
         patch_dir = tmp / "ckpt_patch"
         with tarfile.open(ckpt, "r:gz") as tf:
-            tf.extractall(patch_dir)
+            tf.extractall(patch_dir, filter="data")
         cenas_path = patch_dir / "cenas.md"
         lines = cenas_path.read_text(encoding="utf-8").splitlines()
         row_idx = next(i for i, ln in enumerate(lines) if re.match(r"^\|\s*b\d+\s*\|", ln.strip()))
