@@ -68,3 +68,8 @@ jobs:
         run: |
           set -euo pipefail
           python3 tests/test_v3_audio_script_sfx.py
+
+      - name: Run V4 visual critic and async workflow tests
+        run: |
+          set -euo pipefail
+          python3 tests/test_v4_critic_workflow.py

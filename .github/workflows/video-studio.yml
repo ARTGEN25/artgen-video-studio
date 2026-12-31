@@ -1,9 +1,10 @@
 name: Video Studio
 
-# VIDEO_STUDIO V0 runner: deterministic probe pipeline wired to the SaaS
-# adapter (adapters/artgen_bridge.py). Artifacts land in the isolated
-# ARTGEN_VIDEO_OS workspaces (video_checkpoints / video_previews /
-# video_finals / video_logs) and events post to the Apps Script Brain.
+# VIDEO_STUDIO V4 runner: full async edit_only -> WAITING_APPROVAL ->
+# build_only pipeline wired to the SaaS adapter (adapters/artgen_bridge.py).
+# Artifacts land in the isolated ARTGEN_VIDEO_OS workspaces
+# (video_checkpoints / video_previews / video_finals / video_logs) and events
+# post to the Apps Script Brain.
 #
 # Contract with artgen-gateway/api/dispatch.js: these exact seven inputs.
 
@@ -74,6 +75,16 @@ jobs:
         with:
           python-version: '3.12'
 
+      - name: Mask secrets and URLs
+        if: always()
+        run: |
+          set -euo pipefail
+          for value in "${APPS_SCRIPT_URL:-}" "${APPS_SCRIPT_TOKEN:-}" "${GEMINI_API_KEY:-}"; do
+            if [ -n "$value" ]; then
+              echo "::add-mask::${value}"
+            fi
+          done
+
       - name: Ensure toolchain
         run: |
           set -euo pipefail
@@ -85,13 +96,21 @@ jobs:
           g++ --version | head -n 1
           ffmpeg -version | head -n 1
 
+      - name: Install Python runtime dependencies
+        run: |
+          set -euo pipefail
+          python3 -m pip install --quiet --disable-pip-version-check edge-tts Pillow
+          python3 -c "import edge_tts, PIL; print('python deps ok')"
+
       - name: Build cpp_engine
         run: |
           set -euo pipefail
           make -C cpp_engine
           test -x cpp_engine/bin/video_probe
+          test -x cpp_engine/bin/scene_render
 
-      - name: Run V0 pipeline (artgen_bridge adapter)
+      - name: Run V4 pipeline (artgen_bridge adapter)
+        id: run_pipeline
         run: |
           set -euo pipefail
           rm -rf /tmp/video_work
@@ -100,9 +119,51 @@ jobs:
             --task-id "${TASK_ID:-}" \
             --topic "${TOPIC}" \
             --format "${FORMAT_IN:-9:16}" \
+            --style-id toon-explainer \
             --raw-folder "${RAW_FOLDER:-}" \
             --stage "${STAGE:-edit_only}" \
             --resume-ckpt "${RESUME_CKPT:-}" \
             --auto-approve "${AUTO_APPROVE:-false}" \
             --work-dir /tmp/video_work \
             --adapter bridge
+
+      - name: Report honest failure TASK_RESULT
+        if: always()
+        env:
+          PIPELINE_OUTCOME: ${{ steps.run_pipeline.outcome }}
+        run: |
+          set -uo pipefail
+          if [ "${PIPELINE_OUTCOME:-}" = "success" ]; then
+            exit 0
+          fi
+          if [ -f /tmp/video_work/task_result_reported ]; then
+            echo "Pipeline already reported TASK_RESULT; skipping fallback failure event."
+            exit 0
+          fi
+          python3 - <<'PY'
+          import os
+          import sys
+          sys.path.insert(0, ".")
+          try:
+              from adapters import get_adapter, mask_secret_text
+              adapter = get_adapter("bridge")
+              task_id = os.environ.get("TASK_ID") or ("manual_" + os.environ.get("RUN_ID", "local"))
+              payload = {
+                  "task_id": task_id,
+                  "run_id": os.environ.get("RUN_ID", ""),
+                  "mode": "VIDEO_STUDIO",
+                  "source": "video-studio",
+                  "topic": os.environ.get("TOPIC", ""),
+                  "format": os.environ.get("FORMAT_IN", "9:16"),
+                  "stage": os.environ.get("STAGE", "edit_only"),
+                  "status": "FAILED",
+                  "result": "FAILED",
+                  "error": "workflow step failed before TASK_RESULT (outcome=%s)" % os.environ.get("PIPELINE_OUTCOME", "unknown"),
+                  "summary": "Video Studio workflow failed before reporting (see run log)",
+              }
+              res = adapter.emit_task_result(payload)
+              print("FAILURE_TASK_RESULT_REPORTED", mask_secret_text(str(res.get("status", ""))[:80]))
+          except Exception as exc:
+              print("FAILURE_TASK_RESULT_ERROR", mask_secret_text(str(exc))[:200], file=sys.stderr)
+              sys.exit(1)
+          PY

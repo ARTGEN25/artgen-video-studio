@@ -1,11 +1,48 @@
 # Video Studio Roadmap
 
-## Current state — Phase V3 COMPLETE (viral script + tight audio + captions mux)
+## Current state — Phase V4 COMPLETE (contact-sheet critic + async pipeline)
 
 - Independent private repo `ARTGEN25/artgen-video-studio` with CI
   (`.github/workflows/ci.yml`) and the 7-input runner workflow
   (`.github/workflows/video-studio.yml`: `task_id`, `topic`, `format`,
   `raw_folder`, `stage`, `resume_ckpt`, `auto_approve`).
+- **Phase V4 COMPLETE** — Contact-Sheet Multi-Agent Visual Critic + full
+  async `edit_only -> WAITING_APPROVAL -> build_only` pipeline:
+  - `src/visual_critic.py`: builds one compact labeled `contact_sheet.png`
+    grid (mid-scene keyframe + zoomed character crop per scene_id) from
+    rendered scene segments or draft MP4 + `scenes.json`; Layer A
+    deterministic pixel checks ($0: flat/blank RGB variance, start/mid/end
+    motion MAD, locked-palette distance) plus optional Layer B Gemini Vision
+    Animation Director (`GEMINI_API_KEY` + `--vision`, skipped offline/CI);
+    `critic_report.json` (`passed`, `rounds_used <= 2`, `failed_scene_ids`,
+    `suggested_fixes`); bounded max-2-round repair applies expression/camera
+    boost or fallback preset and calls `render_pipeline.py --scene-id <bad>`
+    to re-render ONLY failed segments (passing segments stay byte-identical).
+  - `src/pipeline.py`: full async orchestrator with `edit_only`,
+    `build_only`, `all`/`auto_approve`; progress `1/4: style_and_script`,
+    `2/4: draft_and_critic`, `3/4: restore_checkpoint`,
+    `4/4: final_render`; loads style/library via adapter or bundled
+    `toon-explainer`; custom `raw_folder/voz.wav` or edge-tts +14% (with
+    deterministic offline fallback); script_director + audio_aligner snap +
+    sfx_synth + captions; 540x960 / 960x540 draft + critic -> preview +
+    `ckpt_<task>.tar.gz` + `contact_sheet.png` + `cenas.md` uploads and
+    `TASK_RESULT awaiting_approval` with `approval_id`/telemetry; `build_only`
+    restores checkpoint, runs `script_director.py --parse-cenas` (0 LLM
+    tokens, honors manual `cenas.md` edits), snaps words and renders final
+    1080x1920 / 1920x1080 @24fps + AAC + burned captions with ffprobe
+    `video=1/audio=1` verification and final contact-sheet sanity check,
+    uploads `video_<task>.mp4` + run log and posts `TASK_RESULT DONE`
+    (`gpu_route=cpp_procedural`, `cache_hits`, `rounds_used`).
+  - `.github/workflows/video-studio.yml`: preserves the exact 7 dispatch
+    inputs, compiles `cpp_engine`, installs runtime Python deps (`edge-tts`,
+    `Pillow`), masks tokens/URLs, calls `src/pipeline.py --adapter bridge`,
+    and reports an honest failure `TASK_RESULT` under `if: always()` when a
+    step crashes before the pipeline can report.
+  - `tests/test_v4_critic_workflow.py`: selective critic repair proof
+    (corrupt scene 2 replaced, scenes 1/3 hash+mtime untouched, passed in
+    <=2 rounds), full async edit_only -> edit `cenas.md` -> build_only E2E
+    with zero build LLM calls, 1080x1920 h264+aac ffprobe and events checks,
+    plus workflow YAML 7-input contract validation; wired into CI.
 - **Phase V3 COMPLETE** — Script Director, tight voice/word sync, code SFX,
   center-safe captions and full audio+caption mux:
   - `src/script_director.py`: deterministic viral Shorts structure
@@ -117,13 +154,6 @@
   (`artgen-video-studio`).
 
 ## Next milestones
-
-### V4 — `visual_critic` contact sheets + async preview/final
-- `visual_critic`: build contact sheets from rendered frames, score
-  readability/contrast/composition, gate before final upload.
-- Async two-stage render: low-res preview (`05_PREVIEWS`) + approval gate,
-  then final `1080x1920` vertical (or `1920x1080` horizontal) upload to
-  `06_FINALS` (`video_finals`).
 
 ### V5 — Channel Skill Packs
 - Ship channel-specific skill packs under `skills/` (tone, cadence, visual
